@@ -1,0 +1,354 @@
+import AVFoundation
+import VideoToolbox
+
+/// Everything an export needs, captured at the moment "Export" is pressed.
+struct ExportJob {
+    var info: SourceInfo
+    var project: Project
+    var extractedAudioURL: URL?
+    var renderer: FrameRenderer
+    /// Fresh plugin instances (already loaded with the current settings), in order.
+    var plugins: [AVAudioUnit]
+    var videoURL: URL?
+    var audioOnlyURL: URL?
+}
+
+enum Exporter {
+    typealias Report = (_ phase: String, _ progress: Double) -> Void
+
+    static func run(_ job: ExportJob, cancel: CancelFlag, report: @escaping Report) async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("SermonEdit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let timeMap = EditMath.timeMap(duration: job.info.duration, trimStart: job.project.trimStart,
+                                       trimEnd: job.project.trimEnd, cuts: job.project.cuts)
+        guard timeMap.outputDuration > 0.1 else {
+            throw NSError(domain: "SermonEdit", code: 30, userInfo: [NSLocalizedDescriptionKey: "Nothing to export — the trim/cuts remove the whole video."])
+        }
+        let settings = job.project.export
+
+        // 1. Audio: clean-up, tone, plugins, then measure loudness.
+        var processedForVideo: URL?
+        var processedForAudioOnly: URL?
+        if let audioURL = job.extractedAudioURL {
+            let (pass1, loudness) = try processAudio(job: job, source: audioURL, timeMap: timeMap, tmp: tmp, cancel: cancel, report: report)
+            if job.videoURL != nil {
+                processedForVideo = try finalizeLoudness(pass1, measured: loudness, target: settings.videoLoudness,
+                                                         manualGain: job.project.audio.previewGain,
+                                                         out: tmp.appendingPathComponent("video-audio.caf"),
+                                                         cancel: cancel, report: report)
+            }
+            if job.audioOnlyURL != nil {
+                processedForAudioOnly = try finalizeLoudness(pass1, measured: loudness, target: settings.audioOnlyLoudness,
+                                                             manualGain: job.project.audio.previewGain,
+                                                             out: tmp.appendingPathComponent("audio-only.caf"),
+                                                             cancel: cancel, report: report)
+            }
+        }
+
+        // 2. Video
+        if let videoURL = job.videoURL {
+            try await writeVideo(job: job, timeMap: timeMap, audio: processedForVideo, to: videoURL, cancel: cancel, report: report)
+        }
+
+        // 3. Audio only (podcast)
+        if let audioOnlyURL = job.audioOnlyURL, let processed = processedForAudioOnly {
+            try encodeAudioOnly(from: processed, to: audioOnlyURL, cancel: cancel, report: report)
+        }
+    }
+
+    // MARK: Audio
+
+    private static func processAudio(job: ExportJob, source: URL, timeMap: TimeMap, tmp: URL,
+                                     cancel: CancelFlag, report: @escaping Report) throws -> (URL, Double?) {
+        let reader = try AudioSourceReader(url: source, channelMode: job.project.audio.channelMode)
+        let sr = reader.sampleRate
+        let provider = SegmentProvider(reader: reader, timeMap: timeMap)
+
+        let builtIns = BuiltInEffects()
+        builtIns.apply(job.project.audio)
+        let effects: [AVAudioNode] = builtIns.nodes + job.plugins
+
+        let url = tmp.appendingPathComponent("pass1.caf")
+        let meter = LoudnessMeter(sampleRate: sr)
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: floatFileSettings(sampleRate: sr),
+                                       commonFormat: .pcmFormatFloat32, interleaved: false)
+            try OfflineAudioRenderer.render(provider: provider, effects: effects, sampleRate: sr, cancel: cancel,
+                                            progress: { report("Processing audio", $0) }) { buf in
+                try file.write(from: buf)
+                if let ch = buf.floatChannelData {
+                    meter.process(channels: [UnsafePointer(ch[0]), UnsafePointer(ch[1])], frameCount: Int(buf.frameLength))
+                }
+            }
+        } // file closed here
+        return (url, meter.integratedLoudness)
+    }
+
+    private static func finalizeLoudness(_ pass1: URL, measured: Double?, target: LoudnessTarget, manualGain: Double,
+                                         out: URL, cancel: CancelFlag, report: @escaping Report) throws -> URL {
+        var gainDB = manualGain
+        if let t = target.lufs {
+            gainDB = measured.map { t - $0 } ?? 0
+        }
+        gainDB = min(max(gainDB, -30), 24)
+        // Drive the limiter 1 dB harder, then pull back 1 dB => peaks land at about -1 dBFS.
+        let inGain = Float(pow(10, (gainDB + 1) / 20))
+        let outGain = Float(pow(10, -1.0 / 20))
+
+        let provider = try FileProvider(url: pass1, gain: inGain)
+        let sr = try AVAudioFile(forReading: pass1).processingFormat.sampleRate
+        do {
+            let file = try AVAudioFile(forWriting: out, settings: floatFileSettings(sampleRate: sr),
+                                       commonFormat: .pcmFormatFloat32, interleaved: false)
+            try OfflineAudioRenderer.render(provider: provider, effects: [BuiltInEffects.makeLimiter()], sampleRate: sr,
+                                            cancel: cancel, progress: { report("Setting loudness", $0) }) { buf in
+                buf.scale(by: outGain)
+                try file.write(from: buf)
+            }
+        }
+        return out
+    }
+
+    private static func floatFileSettings(sampleRate: Double) -> [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: true,
+            AVLinearPCMIsBigEndianKey: false,
+        ]
+    }
+
+    private static func encodeAudioOnly(from processed: URL, to url: URL, cancel: CancelFlag, report: @escaping Report) throws {
+        try? FileManager.default.removeItem(at: url)
+        let input = try AVAudioFile(forReading: processed)
+        let sr = input.processingFormat.sampleRate
+        let isWAV = url.pathExtension.lowercased() == "wav"
+        let settings: [String: Any] = isWAV ? [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sr,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 24,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ] : [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sr,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 192_000,
+        ]
+        do {
+            let output = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buf = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 32768)!
+            while input.framePosition < input.length {
+                if cancel.isCancelled { throw CancellationError() }
+                try input.read(into: buf)
+                if buf.frameLength == 0 { break }
+                try output.write(from: buf)
+                report("Saving audio file", Double(input.framePosition) / Double(max(input.length, 1)))
+            }
+        }
+    }
+
+    // MARK: Video
+
+    private static func writeVideo(job: ExportJob, timeMap: TimeMap, audio: URL?, to url: URL,
+                                   cancel: CancelFlag, report: @escaping Report) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let settings = job.project.export
+        let (comp, videoComposition) = try CompositionBuilder.exportComposition(for: job.info, timeMap: timeMap, renderer: job.renderer)
+        let totalSeconds = max(comp.duration.seconds, 0.001)
+
+        // Reader: graded frames
+        let videoReader = try AVAssetReader(asset: comp)
+        let videoOut = AVAssetReaderVideoCompositionOutput(
+            videoTracks: comp.tracks(withMediaType: .video),
+            videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange])
+        videoOut.videoComposition = videoComposition
+        videoOut.alwaysCopiesSampleData = false
+        videoReader.add(videoOut)
+
+        // Reader: processed audio
+        var audioReader: AVAssetReader?
+        var audioOut: AVAssetReaderTrackOutput?
+        var sampleRate = 48_000.0
+        if let audio {
+            let asset = AVURLAsset(url: audio)
+            if let track = try await asset.loadTracks(withMediaType: .audio).first {
+                sampleRate = try AVAudioFile(forReading: audio).processingFormat.sampleRate
+                let r = try AVAssetReader(asset: asset)
+                let o = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM,
+                    AVLinearPCMBitDepthKey: 32,
+                    AVLinearPCMIsFloatKey: true,
+                    AVLinearPCMIsNonInterleaved: false,
+                    AVLinearPCMIsBigEndianKey: false,
+                ])
+                r.add(o)
+                audioReader = r
+                audioOut = o
+            }
+        }
+
+        let writer = try AVAssetWriter(outputURL: url, fileType: settings.format == .prores ? .mov : .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+        let videoIn = AVAssetWriterInput(mediaType: .video,
+                                         outputSettings: videoSettings(format: settings.format, quality: settings.quality,
+                                                                       size: job.info.naturalSize, fps: job.info.frameRate))
+        videoIn.expectsMediaDataInRealTime = false
+        writer.add(videoIn)
+
+        var audioIn: AVAssetWriterInput?
+        if audioOut != nil {
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings(format: settings.format, sampleRate: sampleRate))
+            a.expectsMediaDataInRealTime = false
+            writer.add(a)
+            audioIn = a
+        }
+
+        guard writer.startWriting() else { throw writer.error ?? exportError("Could not start writing the file.") }
+        guard videoReader.startReading() else { throw videoReader.error ?? exportError("Could not read the video.") }
+        if let audioReader, !audioReader.startReading() { throw audioReader.error ?? exportError("Could not read the audio.") }
+        writer.startSession(atSourceTime: .zero)
+
+        let videoQueue = DispatchQueue(label: "SermonEdit.export.video")
+        let audioQueue = DispatchQueue(label: "SermonEdit.export.audio")
+
+        async let videoDone: Void = pump(videoIn, from: videoOut, queue: videoQueue, cancel: cancel) { t in
+            report("Rendering video", min(1, t / totalSeconds))
+        }
+        if let audioIn, let audioOut {
+            async let audioDone: Void = pump(audioIn, from: audioOut, queue: audioQueue, cancel: cancel) { _ in }
+            _ = await (videoDone, audioDone)
+        } else {
+            await videoDone
+        }
+
+        if cancel.isCancelled {
+            writer.cancelWriting()
+            videoReader.cancelReading()
+            audioReader?.cancelReading()
+            try? FileManager.default.removeItem(at: url)
+            throw CancellationError()
+        }
+        if videoReader.status == .failed {
+            writer.cancelWriting()
+            throw videoReader.error ?? exportError("Reading the video failed.")
+        }
+        report("Finishing", 1)
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            writer.finishWriting { c.resume() }
+        }
+        if writer.status != .completed {
+            throw writer.error ?? exportError("Writing the video failed.")
+        }
+    }
+
+    private static func pump(_ input: AVAssetWriterInput, from output: AVAssetReaderOutput, queue: DispatchQueue,
+                             cancel: CancelFlag, onTime: @escaping (Double) -> Void) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            var finished = false
+            input.requestMediaDataWhenReady(on: queue) {
+                guard !finished else { return }
+                while input.isReadyForMoreMediaData {
+                    if cancel.isCancelled {
+                        finished = true; input.markAsFinished(); cont.resume(); return
+                    }
+                    guard let sample = output.copyNextSampleBuffer() else {
+                        finished = true; input.markAsFinished(); cont.resume(); return
+                    }
+                    let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                    if !input.append(sample) {
+                        finished = true; input.markAsFinished(); cont.resume(); return
+                    }
+                    if t.isFinite { onTime(t) }
+                }
+            }
+        }
+    }
+
+    static func videoBitrate(format: ExportFormat, quality: ExportQuality, size: CGSize, fps: Double) -> Int {
+        // Bits per pixel per frame; generous so dark church footage doesn't block up.
+        let bpp: Double
+        switch (format, quality) {
+        case (.h264, .high): bpp = 0.26
+        case (.h264, .maximum): bpp = 0.40
+        case (_, .high): bpp = 0.18
+        case (_, .maximum): bpp = 0.28
+        }
+        let effectiveFPS = fps <= 30 ? max(fps, 24) : 30 + (fps - 30) * 0.5
+        return Int(Double(size.width * size.height) * effectiveFPS * bpp)
+    }
+
+    static func videoSettings(format: ExportFormat, quality: ExportQuality, size: CGSize, fps: Double) -> [String: Any] {
+        let color: [String: Any] = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        var s: [String: Any] = [
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoColorPropertiesKey: color,
+        ]
+        let bitrate = videoBitrate(format: format, quality: quality, size: size, fps: fps)
+        switch format {
+        case .hevc10:
+            s[AVVideoCodecKey] = AVVideoCodecType.hevc
+            s[AVVideoCompressionPropertiesKey] = [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
+                AVVideoExpectedSourceFrameRateKey: Int(fps.rounded()),
+                AVVideoMaxKeyFrameIntervalDurationKey: 2,
+                AVVideoAllowFrameReorderingKey: true,
+            ] as [String: Any]
+        case .h264:
+            s[AVVideoCodecKey] = AVVideoCodecType.h264
+            s[AVVideoCompressionPropertiesKey] = [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoH264EntropyModeKey: AVVideoH264EntropyModeCABAC,
+                AVVideoExpectedSourceFrameRateKey: Int(fps.rounded()),
+                AVVideoMaxKeyFrameIntervalDurationKey: 2,
+                AVVideoAllowFrameReorderingKey: true,
+            ] as [String: Any]
+        case .prores:
+            s[AVVideoCodecKey] = AVVideoCodecType.proRes422HQ
+        }
+        return s
+    }
+
+    static func audioSettings(format: ExportFormat, sampleRate: Double) -> [String: Any] {
+        var layout = AudioChannelLayout()
+        layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo
+        let layoutData = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
+        if format == .prores {
+            return [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVChannelLayoutKey: layoutData,
+                AVLinearPCMBitDepthKey: 24,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+            ]
+        }
+        return [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVChannelLayoutKey: layoutData,
+            AVEncoderBitRateKey: 320_000,
+        ]
+    }
+
+    private static func exportError(_ msg: String) -> NSError {
+        NSError(domain: "SermonEdit", code: 40, userInfo: [NSLocalizedDescriptionKey: msg])
+    }
+}

@@ -1,2 +1,128 @@
 # SermonEdit
-Simple Color Grading, Video Editing, Audio Editing software for Churches to edit sermons
+
+A simple Mac app for finishing recorded sermons: fix the picture, make the voice sound professional, trim the ends, cut out sections, add titles, and export for YouTube and podcasts.
+
+It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later**, using Apple's own video and audio engines. It does not depend on any outside libraries.
+
+## What it does
+
+**Picture**
+- Light: Exposure, Brightness (midtones), Contrast, Highlights, Shadows, Black level, plus an **Auto Light** button
+- Color: Temperature, Tint, Saturation, Vibrance
+- Color wheels for Shadows, Midtones and Highlights
+- Noise reduction and sharpening
+- Optional `.cube` LUTs (ready-made looks)
+- Hold **Compare** (or press **C**) to see the original
+
+**Audio (built in, no plugins needed)**
+- Channel fix for when the soundboard feed is only on the left or right side
+- Rumble filter (low cut), Apple's AI **Voice Isolation**, and a noise gate
+- Tone controls (Warmth, Mud cut, Presence, Air) with presets
+- Leveler, so quiet and loud parts of the sermon even out
+- On export, the volume is set automatically to the YouTube standard (-14 LUFS) or the podcast standard (-16 LUFS), with a limiter so it never distorts
+
+**Waves and other plugins**
+- Add any installed Audio Unit plugin (Waves, FabFilter, iZotope and others). They run after the built-in tools.
+- Opens each plugin's own window. Settings are saved with the project and used for export.
+
+**Editing**
+- Set the start and end points, and cut out any number of sections (with tiny automatic crossfades, so cuts don't click)
+- Lower-third and centered titles that fade in and out
+- Zoomable timeline with thumbnails
+
+**Export**
+- **YouTube / Web:** HEVC 10-bit `.mp4` (recommended)
+- **Most compatible:** H.264 `.mp4`
+- **Archive master:** ProRes 422 HQ `.mov`
+- **Audio only:** M4A for podcasts, or WAV
+
+**Saved automatically:** your edits return when you reopen the same video. Save a **Look** (picture and sound, including plugin settings) and choose **Use for all new sermons**, and every new recording starts already corrected.
+
+## Why brightening won't make it pixelated
+
+Brightened video usually looks blocky for three reasons. Each one is handled here:
+
+1. **8-bit math.** Every adjustment is calculated in 16-bit floating point, in linear light, on the GPU. Tone and color changes are combined into one high-precision 3D table instead of being stacked as several 8-bit steps.
+2. **8-bit output.** Exports are 10-bit HEVC with 1,024 shades per channel instead of 256, so dark gradients don't band.
+3. **Too little bitrate.** Bitrates are set generously for the resolution and frame rate. The resolution is never scaled down.
+
+The biggest factor is still the recording itself (see **Things to check** below).
+
+## Install and run
+
+You need Apple's free developer tools. In Terminal, run:
+
+```bash
+xcode-select --install
+```
+
+Then download this project and build the app:
+
+```bash
+git clone https://github.com/jleveq94/SermonEdit.git
+```
+
+```bash
+cd SermonEdit && ./scripts/build-app.sh --install
+```
+
+This creates `SermonEdit.app` and copies it to your Applications folder. To build without installing, leave off `--install` and open `build/SermonEdit.app`.
+
+Alternatively, if you have Xcode installed, open `Package.swift` in Xcode and press ▶︎ Run.
+
+### Using Waves plugins
+
+1. In **Waves Central**, make sure your plugins are installed with the **AU** (Audio Unit) format and that they are licensed on this Mac.
+2. In SermonEdit, go to **Audio → Plugins → Add Plugin…**, search for "Waves", and pick the **Stereo** version of a plugin (for example "C1 comp Stereo").
+3. Click **Edit** to open the plugin's own window.
+
+Good Waves choices for sermons, in this order: **NS1** (noise) → **Renaissance DeEsser** → **CLA Vocals** or **R-Vox** → **L2** isn't needed, because SermonEdit's final limiter already does that job.
+
+## Weekly workflow
+
+1. Open the ProPresenter recording (or drag it onto the window).
+2. Press **Space** to play. Press **I** where the sermon starts and **O** where it ends.
+3. To remove a section, press **X** at its start and **X** again at its end.
+4. In **Picture**, click **Auto Light**, then fine-tune. In **Audio**, choose a tone preset.
+5. In **Titles**, add a lower third with the sermon title and speaker.
+6. Click **Export**, choose **YouTube / Web**, and tick **Also export an audio file** for the podcast.
+
+After the first week, save your settings as a Look and click **Use for all new sermons**. From then on, step 4 is usually already done.
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Play / pause |
+| ← / → | Step one frame (Shift: one second) |
+| J / K / L | Back 5 s / pause / forward 5 s |
+| I / O | Set start / end at the playhead |
+| X | Mark the start, then the end, of a section to cut |
+| C | Compare with the original |
+| ⌘O / ⌘S | Open / save |
+
+## Things to check
+
+These have a bigger effect on quality than any editing:
+
+- **ProPresenter recording settings.** Record at the highest quality available: ProRes 422, or H.264/HEVC at a high bitrate of 30 Mbps or more for 1080p. A low recording bitrate is the main cause of blocky dark areas, and no editor can fully undo it.
+- **Expose the camera correctly in the room.** Brightening by more than about +1 stop always shows some noise. Use the noise reduction slider when you need to lift a lot.
+- **Use a soundboard mix made for the stream.** The house mix is set for the room, so the voice often sounds thin on a recording. A separate aux or matrix send for the recording helps a lot.
+- **Check which channel the board is on.** If the voice is only in one ear, use **Audio → Sound source** to fix it.
+- **Keep the original recordings** until the edited version is uploaded. SermonEdit never changes the original file.
+- **Music copyright.** If worship songs are in the recording, cut them, or make sure your CCLI Streaming License covers them, so YouTube doesn't block the video.
+- **Captions.** YouTube creates automatic captions for free. Clearer audio from this app makes them more accurate.
+
+## Project layout
+
+```
+Sources/SermonEdit/
+  Core/     Models, cut/trim math, color math, .cube LUT reader, loudness meter (EBU R128)
+  Video/    GPU frame renderer (Core Image, 16-bit float) and custom 10-bit compositor
+  Audio/    Built-in effects, real-time preview engine, Audio Unit (Waves) hosting, offline renderer
+  Export/   Two-pass audio (process → measure loudness → limit) and AVAssetWriter video export
+  UI/       SwiftUI interface
+Tests/      Unit tests for the math (run with `swift test`)
+```
+
+Project files are saved in `~/Library/Application Support/SermonEdit`, and decoded audio is cached in `~/Library/Caches/SermonEdit`. You can delete the cache at any time.

@@ -1,0 +1,116 @@
+import XCTest
+@testable import SermonEdit
+
+final class EditMathTests: XCTestCase {
+    func testKeptSpansWithTrimAndCuts() {
+        let cuts = [TimeSpan(start: 100, end: 160), TimeSpan(start: 150, end: 200), TimeSpan(start: 900, end: 1000)]
+        let spans = EditMath.keptSpans(duration: 600, trimStart: 30, trimEnd: 500, cuts: cuts)
+        XCTAssertEqual(spans.count, 2)
+        XCTAssertEqual(spans[0].start, 30); XCTAssertEqual(spans[0].end, 100)
+        XCTAssertEqual(spans[1].start, 200); XCTAssertEqual(spans[1].end, 500)
+    }
+
+    func testTimeMapRoundTrip() {
+        let map = EditMath.timeMap(duration: 300, trimStart: 10, trimEnd: nil, cuts: [TimeSpan(start: 50, end: 70)])
+        XCTAssertEqual(map.outputDuration, 270, accuracy: 1e-9)
+        XCTAssertEqual(map.sourceTime(forOutput: 0), 10, accuracy: 1e-9)
+        XCTAssertEqual(map.sourceTime(forOutput: 40), 70, accuracy: 1e-9)   // just after the cut
+        XCTAssertEqual(map.outputTime(forSource: 80)!, 50, accuracy: 1e-9)
+        XCTAssertNil(map.outputTime(forSource: 60))
+    }
+
+    func testSkipTarget() {
+        let cuts = [TimeSpan(start: 50, end: 70)]
+        XCTAssertNil(EditMath.skipTarget(for: 20, duration: 100, trimStart: 10, trimEnd: 90, cuts: cuts))
+        XCTAssertEqual(EditMath.skipTarget(for: 55, duration: 100, trimStart: 10, trimEnd: 90, cuts: cuts), 70)
+        XCTAssertEqual(EditMath.skipTarget(for: 2, duration: 100, trimStart: 10, trimEnd: 90, cuts: cuts), 10)
+        XCTAssertEqual(EditMath.skipTarget(for: 95, duration: 100, trimStart: 10, trimEnd: 90, cuts: cuts), .infinity)
+    }
+
+    func testTitleOpacityFades() {
+        let t = TitleOverlay(start: 10, duration: 6)
+        XCTAssertEqual(t.opacity(at: 9), 0)
+        XCTAssertEqual(t.opacity(at: 10.25), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(t.opacity(at: 13), 1)
+        XCTAssertEqual(t.opacity(at: 16), 0)
+    }
+}
+
+final class ColorMathTests: XCTestCase {
+    func testNeutralGradeIsIdentity() {
+        let g = VideoGrade()
+        XCTAssertTrue(ColorMath.cubeIsIdentity(g, hasLUT: false))
+        for v in stride(from: 0.0, through: 1.0, by: 0.1) {
+            let o = ColorMath.apply(g, lut: nil, r: v, g: v * 0.5, b: 1 - v)
+            XCTAssertEqual(o.0, v, accuracy: 1e-9)
+            XCTAssertEqual(o.1, v * 0.5, accuracy: 1e-9)
+            XCTAssertEqual(o.2, 1 - v, accuracy: 1e-9)
+        }
+    }
+
+    func testBrightnessKeepsBlackAndWhite() {
+        var g = VideoGrade()
+        g.brightness = 1
+        let black = ColorMath.apply(g, lut: nil, r: 0, g: 0, b: 0)
+        let white = ColorMath.apply(g, lut: nil, r: 1, g: 1, b: 1)
+        let mid = ColorMath.apply(g, lut: nil, r: 0.4, g: 0.4, b: 0.4)
+        XCTAssertEqual(black.0, 0, accuracy: 1e-9)
+        XCTAssertEqual(white.0, 1, accuracy: 1e-9)
+        XCTAssertGreaterThan(mid.0, 0.5)
+    }
+
+    func testWheelOffsetSumsToZero() {
+        let o = ColorMath.wheelOffset(WheelValue(x: 0.3, y: -0.6, master: 0))
+        XCTAssertEqual(o.0 + o.1 + o.2, 0, accuracy: 1e-9)
+    }
+
+    func testCubeSizeAndCorners() {
+        let n = 8
+        let cube = ColorMath.makeCube(VideoGrade(), lut: nil, dimension: n)
+        XCTAssertEqual(cube.count, n * n * n * 4)
+        // Last entry is white
+        XCTAssertEqual(cube[cube.count - 4], 1, accuracy: 1e-6)
+        XCTAssertEqual(cube[cube.count - 3], 1, accuracy: 1e-6)
+        // Second entry is the next red step
+        XCTAssertEqual(cube[4], Float(1.0 / Double(n - 1)), accuracy: 1e-6)
+        XCTAssertEqual(cube[5], 0, accuracy: 1e-6)
+    }
+}
+
+final class CubeLUTTests: XCTestCase {
+    func testParseAndSampleIdentity() throws {
+        var text = "TITLE \"identity\"\nLUT_3D_SIZE 2\n"
+        for b in 0..<2 { for g in 0..<2 { for r in 0..<2 { text += "\(r) \(g) \(b)\n" } } }
+        let lut = try CubeLUT(text: text)
+        XCTAssertEqual(lut.size, 2)
+        let o = lut.sample(0.25, 0.5, 0.75)
+        XCTAssertEqual(o.0, 0.25, accuracy: 1e-6)
+        XCTAssertEqual(o.1, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(o.2, 0.75, accuracy: 1e-6)
+    }
+
+    func testRejects1DLUT() {
+        XCTAssertThrowsError(try CubeLUT(text: "LUT_1D_SIZE 4\n0 0 0\n"))
+    }
+}
+
+final class LoudnessTests: XCTestCase {
+    func testStereoSineAtMinus20dBFSIsAboutMinus20LUFS() {
+        let sr = 48_000.0
+        let n = Int(sr * 5)
+        let amp = Float(0.1) // -20 dBFS peak
+        var ch = [Float](repeating: 0, count: n)
+        for i in 0..<n { ch[i] = amp * Float(sin(2 * Double.pi * 997 * Double(i) / sr)) }
+        let meter = LoudnessMeter(sampleRate: sr)
+        meter.process([ch, ch])
+        let l = try! XCTUnwrap(meter.integratedLoudness)
+        XCTAssertEqual(l, -20, accuracy: 0.05)
+        XCTAssertEqual(meter.samplePeakDB, -20, accuracy: 0.1)
+    }
+
+    func testSilenceHasNoLoudness() {
+        let meter = LoudnessMeter(sampleRate: 48_000)
+        meter.process([[Float](repeating: 0, count: 48_000), [Float](repeating: 0, count: 48_000)])
+        XCTAssertNil(meter.integratedLoudness)
+    }
+}

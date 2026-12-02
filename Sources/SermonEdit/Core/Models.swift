@@ -1,0 +1,265 @@
+import Foundation
+
+// MARK: - Editing
+
+/// A span of time in the original (source) recording, in seconds.
+struct TimeSpan: Codable, Equatable, Hashable, Identifiable {
+    var id = UUID()
+    var start: Double
+    var end: Double
+
+    var duration: Double { max(0, end - start) }
+
+    func contains(_ t: Double) -> Bool { t >= start && t < end }
+}
+
+// MARK: - Picture
+
+/// One colour wheel (lift / gamma / gain). `x`,`y` is the puck position inside
+/// the unit circle (screen orientation, y points down). `master` is the
+/// brightness slider under the wheel.
+struct WheelValue: Codable, Equatable {
+    var x: Double = 0
+    var y: Double = 0
+    var master: Double = 0
+
+    var isNeutral: Bool { abs(x) < 0.0005 && abs(y) < 0.0005 && abs(master) < 0.0005 }
+}
+
+struct VideoGrade: Codable, Equatable {
+    // Light
+    var exposure: Double = 0      // stops, -2 ... 2
+    var brightness: Double = 0    // midtones, -1 ... 1
+    var contrast: Double = 0      // -1 ... 1
+    var highlights: Double = 0    // highlight recovery, 0 ... 1
+    var shadows: Double = 0       // -1 ... 1
+    var blacks: Double = 0        // -1 (lift) ... 1 (deepen)
+
+    // Colour
+    var temperature: Double = 0   // -100 (cooler) ... 100 (warmer)
+    var tint: Double = 0          // -100 (green) ... 100 (magenta)
+    var saturation: Double = 1    // 0 ... 2
+    var vibrance: Double = 0      // -1 ... 1
+
+    // Wheels
+    var lift = WheelValue()
+    var gamma = WheelValue()
+    var gain = WheelValue()
+
+    // Detail
+    var denoise: Double = 0       // 0 ... 1
+    var sharpen: Double = 0       // 0 ... 1
+
+    // Creative LUT
+    var lutPath: String?
+    var lutIntensity: Double = 1  // 0 ... 1
+}
+
+// MARK: - Titles
+
+enum TitleStyle: String, Codable, CaseIterable, Identifiable {
+    case lowerThird
+    case centered
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .lowerThird: return "Lower third"
+        case .centered: return "Centered"
+        }
+    }
+}
+
+struct TitleOverlay: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var style: TitleStyle = .lowerThird
+    var title: String = "Sermon Title"
+    var subtitle: String = "Speaker Name"
+    /// Start time in the source recording, seconds.
+    var start: Double = 0
+    var duration: Double = 8
+
+    static let fadeDuration = 0.5
+
+    /// 0...1 visibility at a source time, including fades.
+    func opacity(at t: Double) -> Double {
+        let end = start + duration
+        guard t >= start, t < end else { return 0 }
+        let fade = min(Self.fadeDuration, duration / 2)
+        guard fade > 0 else { return 1 }
+        return min(1, (t - start) / fade, (end - t) / fade)
+    }
+}
+
+// MARK: - Audio
+
+enum ChannelMode: String, Codable, CaseIterable, Identifiable {
+    case stereo
+    case leftOnly
+    case rightOnly
+    case monoMix
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .stereo: return "Stereo (as recorded)"
+        case .leftOnly: return "Use left channel only"
+        case .rightOnly: return "Use right channel only"
+        case .monoMix: return "Mix both to mono"
+        }
+    }
+}
+
+/// A third-party (or Apple) Audio Unit effect, e.g. a Waves plugin.
+struct PluginSlot: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var manufacturer: String
+    var componentType: UInt32
+    var componentSubType: UInt32
+    var componentManufacturer: UInt32
+    var bypassed = false
+    /// The plugin's full state (binary property list), so settings survive
+    /// re-opening the project and are used for export.
+    var state: Data?
+}
+
+struct AudioSettings: Codable, Equatable {
+    var channelMode: ChannelMode = .stereo
+
+    // Clean-up
+    var voiceIsolation = false
+    var voiceIsolationAmount: Double = 0.6  // 0 ... 1
+    var lowCutEnabled = true
+    var lowCutFrequency: Double = 80        // Hz
+
+    // Tone (dB)
+    var warmth: Double = 0      // low shelf 150 Hz, -6 ... 6
+    var mudCut: Double = 0      // 350 Hz bell, -8 ... 0
+    var presence: Double = 0    // 3.5 kHz bell, -4 ... 8
+    var air: Double = 0         // 10 kHz shelf, -4 ... 6
+
+    // Dynamics
+    var levelerEnabled = true
+    var levelerAmount: Double = 0.5        // 0 ... 1
+    var gateEnabled = false
+    var gateAmount: Double = 0.3           // 0 ... 1
+
+    /// Volume for listening while editing (dB). Export normally replaces this
+    /// with automatic loudness normalisation.
+    var previewGain: Double = 0
+
+    /// Third-party plugins, processed after the built-in clean-up and tone,
+    /// before final loudness + limiter.
+    var plugins: [PluginSlot] = []
+
+    static let natural = AudioSettings()
+}
+
+struct AudioPreset: Identifiable, Equatable {
+    var id: String { name }
+    var name: String
+    var apply: (inout AudioSettings) -> Void
+
+    static func == (a: AudioPreset, b: AudioPreset) -> Bool { a.name == b.name }
+
+    static let all: [AudioPreset] = [
+        AudioPreset(name: "Flat (no tone change)") { s in
+            s.warmth = 0; s.mudCut = 0; s.presence = 0; s.air = 0
+        },
+        AudioPreset(name: "Clear Voice") { s in
+            s.warmth = 0; s.mudCut = -3; s.presence = 3; s.air = 2
+            s.lowCutEnabled = true; s.lowCutFrequency = 90
+        },
+        AudioPreset(name: "Warm Voice") { s in
+            s.warmth = 2; s.mudCut = -2; s.presence = 1.5; s.air = 1
+            s.lowCutEnabled = true; s.lowCutFrequency = 70
+        },
+        AudioPreset(name: "Broadcast") { s in
+            s.warmth = 1.5; s.mudCut = -4; s.presence = 4; s.air = 3
+            s.lowCutEnabled = true; s.lowCutFrequency = 100
+            s.levelerEnabled = true; s.levelerAmount = 0.75
+        },
+        AudioPreset(name: "Boomy Room Fix") { s in
+            s.warmth = -2; s.mudCut = -6; s.presence = 3; s.air = 1.5
+            s.lowCutEnabled = true; s.lowCutFrequency = 120
+        },
+    ]
+}
+
+// MARK: - Export
+
+enum ExportFormat: String, Codable, CaseIterable, Identifiable {
+    case hevc10
+    case h264
+    case prores
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .hevc10: return "YouTube / Web — HEVC 10-bit (best quality, .mp4)"
+        case .h264: return "Most compatible — H.264 (.mp4)"
+        case .prores: return "Archive master — ProRes 422 HQ (.mov, very large)"
+        }
+    }
+    var fileExtension: String { self == .prores ? "mov" : "mp4" }
+}
+
+enum ExportQuality: String, Codable, CaseIterable, Identifiable {
+    case high
+    case maximum
+    var id: String { rawValue }
+    var label: String { self == .high ? "High" : "Maximum (bigger file)" }
+}
+
+enum LoudnessTarget: String, Codable, CaseIterable, Identifiable {
+    case web       // -14 LUFS (YouTube, Facebook, web)
+    case podcast   // -16 LUFS (Apple Podcasts, Spotify)
+    case off
+
+    var id: String { rawValue }
+    var lufs: Double? {
+        switch self {
+        case .web: return -14
+        case .podcast: return -16
+        case .off: return nil
+        }
+    }
+    var label: String {
+        switch self {
+        case .web: return "YouTube / Web (-14 LUFS)"
+        case .podcast: return "Podcast (-16 LUFS)"
+        case .off: return "Off (use preview volume)"
+        }
+    }
+}
+
+struct ExportSettings: Codable, Equatable {
+    var format: ExportFormat = .hevc10
+    var quality: ExportQuality = .high
+    var videoLoudness: LoudnessTarget = .web
+    var exportVideo = true
+    var exportAudioOnly = false
+    var audioOnlyLoudness: LoudnessTarget = .podcast
+}
+
+// MARK: - Project
+
+struct Project: Codable, Equatable {
+    var version = 1
+    var sourcePath: String = ""
+    var trimStart: Double = 0
+    var trimEnd: Double?           // nil = end of recording
+    var cuts: [TimeSpan] = []
+    var grade = VideoGrade()
+    var audio = AudioSettings()
+    var titles: [TitleOverlay] = []
+    var export = ExportSettings()
+}
+
+/// Look + sound that can be saved and re-applied every week.
+struct StylePreset: Codable, Equatable {
+    var name: String
+    var grade: VideoGrade
+    var audio: AudioSettings
+}

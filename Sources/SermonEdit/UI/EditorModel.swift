@@ -1,0 +1,625 @@
+import AppKit
+import AVFoundation
+import CoreImage
+import Combine
+
+struct ExportState {
+    var isRunning = false
+    var phase = ""
+    var progress = 0.0
+    var message: String?
+    var finishedFiles: [URL] = []
+}
+
+@MainActor
+final class EditorModel: ObservableObject {
+    @Published var project = Project() { didSet { projectDidChange(from: oldValue) } }
+    @Published private(set) var info: SourceInfo?
+    @Published private(set) var sourceURL: URL?
+    @Published var currentTime: Double = 0
+    @Published private(set) var isPlaying = false
+    @Published var compareOriginal = false { didSet { pushRenderState() } }
+    @Published var skipRemovedParts = true
+    @Published private(set) var audioStatus: String?
+    @Published private(set) var audioReady = false
+    @Published var alertMessage: String?
+    @Published var pendingCutStart: Double?
+    @Published private(set) var thumbnails: [CGImage] = []
+    @Published private(set) var availablePlugins: [AvailablePlugin] = []
+    @Published var exportState = ExportState()
+    @Published private(set) var presetNames: [String] = []
+
+    let player = AVPlayer()
+    let renderer = FrameRenderer()
+    let audio = AudioPreviewEngine()
+
+    private var pluginUnits: [UUID: AVAudioUnit] = [:]
+    private var timeObserver: Any?
+    private var extractedAudioURL: URL?
+    private var saveWork: DispatchWorkItem?
+    private var refreshPending = false
+    private var suppressChangeHandling = false
+    private var exportCancel: CancelFlag?
+    private var lastDriftCheck = Date.distantPast
+    private var audioTask: Task<Void, Never>?
+
+    var duration: Double { info?.duration ?? 0 }
+    var hasVideo: Bool { info != nil }
+    var frameRate: Double { info?.frameRate ?? 30 }
+    var outputDuration: Double {
+        EditMath.timeMap(duration: duration, trimStart: project.trimStart, trimEnd: project.trimEnd, cuts: project.cuts).outputDuration
+    }
+
+    init() {
+        player.isMuted = false
+        player.automaticallyWaitsToMinimizeStalling = false
+        refreshPresetNames()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.saveNow()
+                self?.audio.shutdown()
+            }
+        }
+    }
+
+    // MARK: - Opening
+
+    func open(_ url: URL) async {
+        pause()
+        saveNow()
+        PluginWindows.shared.closeAll()
+        pluginUnits.removeAll()
+        audioTask?.cancel()
+        audioReady = false
+        audioStatus = nil
+        thumbnails = []
+        pendingCutStart = nil
+
+        do {
+            let info = try await SourceInfo.load(url: url)
+            guard info.videoTrack != nil else {
+                alertMessage = "That file doesn’t contain any video."
+                return
+            }
+            self.info = info
+            sourceURL = url
+
+            var p = loadSavedProject(for: url) ?? newProject(for: url)
+            p.sourcePath = url.path
+            suppressChangeHandling = true
+            project = p
+            suppressChangeHandling = false
+            pushRenderState()
+
+            let item = AVPlayerItem(asset: info.asset)
+            item.videoComposition = CompositionBuilder.previewComposition(for: info, renderer: renderer)
+            player.replaceCurrentItem(with: item)
+            player.isMuted = false   // until processed audio is ready
+            installTimeObserver()
+            seek(to: p.trimStart)
+
+            await reconcilePlugins()
+            audioTask = Task { await prepareAudio(info: info, url: url) }
+            Task { await makeThumbnails(info: info) }
+        } catch {
+            alertMessage = "Could not open the video: \(error.localizedDescription)"
+        }
+    }
+
+    private func newProject(for url: URL) -> Project {
+        var p = Project()
+        p.sourcePath = url.path
+        if let preset = loadPreset(named: Self.defaultPresetName) {
+            p.grade = preset.grade
+            p.audio = preset.audio
+        }
+        return p
+    }
+
+    private func prepareAudio(info: SourceInfo, url: URL) async {
+        guard info.audioTrack != nil else {
+            audioStatus = "This video has no audio."
+            return
+        }
+        let cacheURL = Self.cacheDirectory.appendingPathComponent(Self.key(for: url) + ".caf")
+        let fm = FileManager.default
+        let sourceDate = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+        let cacheDate = (try? fm.attributesOfItem(atPath: cacheURL.path)[.modificationDate] as? Date) ?? .distantPast
+        if !fm.fileExists(atPath: cacheURL.path) || cacheDate < sourceDate {
+            audioStatus = "Preparing audio… 0%"
+            do {
+                let partial = cacheURL.appendingPathExtension("partial")
+                try await AudioExtractor.extract(from: info, to: partial) { p in
+                    Task { @MainActor [weak self] in self?.audioStatus = "Preparing audio… \(Int(p * 100))%" }
+                }
+                try Task.checkCancellation()
+                try? fm.removeItem(at: cacheURL)
+                try fm.moveItem(at: partial, to: cacheURL)
+            } catch is CancellationError {
+                return
+            } catch {
+                audioStatus = "Audio could not be prepared: \(error.localizedDescription)"
+                return
+            }
+        }
+        guard sourceURL == url else { return }
+        do {
+            try audio.load(url: cacheURL, channelMode: project.audio.channelMode)
+            audio.apply(project.audio)
+            extractedAudioURL = cacheURL
+            rebuildAudioGraph()
+            audioReady = true
+            audioStatus = nil
+            player.isMuted = true      // sound now comes from the processing engine
+            if isPlaying { startSynced() }
+        } catch {
+            audioStatus = "Audio engine error: \(error.localizedDescription)"
+        }
+    }
+
+    private func makeThumbnails(info: SourceInfo) async {
+        let gen = AVAssetImageGenerator(asset: info.asset)
+        gen.maximumSize = CGSize(width: 240, height: 135)
+        gen.appliesPreferredTrackTransform = true
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 2, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 2, preferredTimescale: 600)
+        let count = 16
+        var images: [CGImage] = []
+        for i in 0..<count {
+            let t = info.duration * (Double(i) + 0.5) / Double(count)
+            if let result = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)) {
+                images.append(result.image)
+            }
+        }
+        if self.info?.asset === info.asset { thumbnails = images }
+    }
+
+    // MARK: - Change handling
+
+    private func projectDidChange(from old: Project) {
+        guard !suppressChangeHandling else { return }
+        if project.grade != old.grade || project.titles != old.titles {
+            pushRenderState()
+        }
+        if project.audio != old.audio {
+            audio.apply(project.audio)
+            for slot in project.audio.plugins {
+                pluginUnits[slot.id]?.auAudioUnit.shouldBypassEffect = slot.bypassed
+            }
+        }
+        scheduleSave()
+    }
+
+    private func pushRenderState() {
+        if let err = renderer.update(grade: project.grade, titles: project.titles, bypassGrade: compareOriginal) {
+            alertMessage = "The LUT could not be loaded: \(err)"
+            project.grade.lutPath = nil
+        }
+        refreshFrame()
+    }
+
+    /// When paused, re-render the current frame so slider changes show instantly.
+    private func refreshFrame() {
+        guard !isPlaying, !refreshPending else { return }
+        refreshPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refreshPending = false
+                guard let item = self.player.currentItem, let vc = item.videoComposition else { return }
+                item.videoComposition = vc.mutableCopy() as? AVVideoComposition
+            }
+        }
+    }
+
+    // MARK: - Transport
+
+    private func installTimeObserver() {
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        }
+    }
+
+    private func tick(_ t: Double) {
+        guard t.isFinite else { return }
+        currentTime = t
+        guard isPlaying else { return }
+        if skipRemovedParts,
+           let target = EditMath.skipTarget(for: t, duration: duration, trimStart: project.trimStart, trimEnd: project.trimEnd, cuts: project.cuts) {
+            if target == .infinity { pause() } else { seek(to: target) }
+            return
+        }
+        if player.rate == 0 && player.currentItem?.status == .readyToPlay && t >= duration - 0.05 {
+            pause()
+            return
+        }
+        if audioReady, Date().timeIntervalSince(lastDriftCheck) > 2 {
+            lastDriftCheck = Date()
+            if let at = audio.currentTime, abs(at - t) > 0.12 {
+                let delay = 0.15
+                let host = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: delay)
+                audio.play(from: t + delay, atHostTime: host)
+            }
+        }
+    }
+
+    func togglePlay() { isPlaying ? pause() : play() }
+
+    func play() {
+        guard hasVideo, !exportState.isRunning else { return }
+        if let target = EditMath.skipTarget(for: currentTime, duration: duration, trimStart: project.trimStart, trimEnd: project.trimEnd, cuts: project.cuts), skipRemovedParts {
+            currentTime = target == .infinity ? project.trimStart : target
+        }
+        isPlaying = true
+        let start = currentTime
+        player.seek(to: CMTime(seconds: start, preferredTimescale: 90_000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPlaying else { return }
+                self.startSynced()
+            }
+        }
+    }
+
+    /// Starts video and processed audio at the same future instant.
+    private func startSynced() {
+        let delay = 0.12
+        let host = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: delay)
+        let t = player.currentTime().seconds
+        player.setRate(1, time: .invalid, atHostTime: CMClockMakeHostTimeFromSystemUnits(host))
+        if audioReady { audio.play(from: t, atHostTime: host) }
+        lastDriftCheck = Date()
+    }
+
+    func pause() {
+        isPlaying = false
+        player.pause()
+        audio.stop()
+        refreshFrame()
+    }
+
+    func seek(to t: Double, exact: Bool = true) {
+        let target = min(max(0, t), duration)
+        currentTime = target
+        let tol = exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
+        if isPlaying { audio.stop() }
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 90_000), toleranceBefore: tol, toleranceAfter: tol) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, finished, self.isPlaying else { return }
+                self.startSynced()
+            }
+        }
+    }
+
+    func step(seconds: Double) { seek(to: currentTime + seconds) }
+    func stepFrames(_ n: Int) {
+        if isPlaying { pause() }
+        seek(to: currentTime + Double(n) / max(frameRate, 1))
+    }
+
+    // MARK: - Trim / cuts
+
+    func setTrimStart() {
+        let end = project.trimEnd ?? duration
+        project.trimStart = min(currentTime, max(0, end - 1))
+    }
+
+    func setTrimEnd() {
+        project.trimEnd = max(currentTime, project.trimStart + 1)
+    }
+
+    func resetTrim() {
+        project.trimStart = 0
+        project.trimEnd = nil
+    }
+
+    func markCut() {
+        if let start = pendingCutStart {
+            let span = TimeSpan(start: min(start, currentTime), end: max(start, currentTime))
+            pendingCutStart = nil
+            guard span.duration > 0.05 else { return }
+            project.cuts.append(span)
+            project.cuts.sort { $0.start < $1.start }
+        } else {
+            pendingCutStart = currentTime
+        }
+    }
+
+    func cancelPendingCut() { pendingCutStart = nil }
+
+    func removeCut(_ id: UUID) { project.cuts.removeAll { $0.id == id } }
+
+    // MARK: - Titles
+
+    func addTitle(style: TitleStyle) {
+        var t = TitleOverlay()
+        t.style = style
+        t.start = currentTime
+        if style == .centered { t.title = "Sermon Title"; t.subtitle = "Scripture reference" }
+        project.titles.append(t)
+        project.titles.sort { $0.start < $1.start }
+    }
+
+    func removeTitle(_ id: UUID) { project.titles.removeAll { $0.id == id } }
+
+    // MARK: - Picture helpers
+
+    func resetGrade() {
+        let lut = project.grade.lutPath
+        project.grade = VideoGrade()
+        project.grade.lutPath = lut
+    }
+
+    /// Sets exposure so the centre of the frame (where the speaker usually is)
+    /// lands at a natural brightness.
+    func autoLight() async {
+        guard let info else { return }
+        let gen = AVAssetImageGenerator(asset: info.asset)
+        gen.requestedTimeToleranceBefore = .zero
+        gen.requestedTimeToleranceAfter = .zero
+        do {
+            let result = try await gen.image(at: CMTime(seconds: currentTime, preferredTimescale: 600))
+            let img = CIImage(cgImage: result.image)
+            let e = img.extent
+            let center = CGRect(x: e.minX + e.width * 0.25, y: e.minY + e.height * 0.2, width: e.width * 0.5, height: e.height * 0.6)
+            let avg = img.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: center)])
+            var px = [Float](repeating: 0, count: 4)
+            FrameRenderer.context.render(avg, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                         format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.linearSRGB))
+            let y = Double(0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2])
+            let ev = min(max(log2(0.16 / max(y, 0.001)), -1.5), 2)
+            project.grade.exposure = (ev * 10).rounded() / 10
+        } catch {
+            alertMessage = "Auto light failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Plugins
+
+    func refreshAvailablePlugins() {
+        availablePlugins = PluginHost.availableEffects()
+    }
+
+    func addPlugin(_ p: AvailablePlugin) async {
+        do {
+            let unit = try await PluginHost.instantiate(p.desc, name: p.name, state: nil, sampleRate: audio.sampleRate)
+            let slot = PluginSlot(name: p.name, manufacturer: p.manufacturerName,
+                                  componentType: p.desc.componentType, componentSubType: p.desc.componentSubType,
+                                  componentManufacturer: p.desc.componentManufacturer)
+            pluginUnits[slot.id] = unit
+            project.audio.plugins.append(slot)
+            rebuildAudioGraph()
+            PluginWindows.shared.show(slotID: slot.id, title: p.name, unit: unit)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    func removePlugin(_ id: UUID) {
+        PluginWindows.shared.close(slotID: id)
+        project.audio.plugins.removeAll { $0.id == id }
+        rebuildAudioGraph()
+        pluginUnits[id] = nil
+    }
+
+    func movePlugin(_ id: UUID, by delta: Int) {
+        guard let i = project.audio.plugins.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + delta
+        guard j >= 0, j < project.audio.plugins.count else { return }
+        project.audio.plugins.swapAt(i, j)
+        rebuildAudioGraph()
+    }
+
+    func showPluginUI(_ id: UUID) {
+        guard let unit = pluginUnits[id], let slot = project.audio.plugins.first(where: { $0.id == id }) else { return }
+        PluginWindows.shared.show(slotID: id, title: slot.name, unit: unit)
+    }
+
+    func isPluginLoaded(_ id: UUID) -> Bool { pluginUnits[id] != nil }
+
+    /// Makes the live plugin instances match project.audio.plugins.
+    private func reconcilePlugins() async {
+        let wanted = Set(project.audio.plugins.map(\.id))
+        for id in pluginUnits.keys where !wanted.contains(id) {
+            PluginWindows.shared.close(slotID: id)
+            pluginUnits[id] = nil
+        }
+        var failures: [String] = []
+        for slot in project.audio.plugins where pluginUnits[slot.id] == nil {
+            do {
+                let unit = try await PluginHost.instantiate(PluginHost.description(for: slot), name: slot.name,
+                                                            state: slot.state, sampleRate: audio.sampleRate)
+                unit.auAudioUnit.shouldBypassEffect = slot.bypassed
+                pluginUnits[slot.id] = unit
+            } catch {
+                failures.append(slot.name)
+            }
+        }
+        rebuildAudioGraph()
+        if !failures.isEmpty {
+            alertMessage = "These plugins could not be loaded (are they installed and licensed in Waves Central?): \(failures.joined(separator: ", ")). They will be skipped."
+        }
+    }
+
+    private func rebuildAudioGraph() {
+        let units = project.audio.plugins.compactMap { pluginUnits[$0.id] }
+        do {
+            try audio.rebuildGraph(plugins: units)
+            audio.apply(project.audio)
+        } catch {
+            alertMessage = "Audio engine error: \(error.localizedDescription)"
+        }
+    }
+
+    private func capturePluginStates() {
+        suppressChangeHandling = true
+        for i in project.audio.plugins.indices {
+            if let unit = pluginUnits[project.audio.plugins[i].id], let data = PluginHost.captureState(unit) {
+                project.audio.plugins[i].state = data
+            }
+        }
+        suppressChangeHandling = false
+    }
+
+    // MARK: - Export
+
+    var canExport: Bool { hasVideo && !exportState.isRunning && (audioReady || info?.audioTrack == nil) }
+
+    func startExport(videoURL: URL?, audioOnlyURL: URL?) {
+        guard let info, videoURL != nil || audioOnlyURL != nil else { return }
+        pause()
+        capturePluginStates()
+        saveNow()
+        let project = self.project
+        let renderer = self.renderer.snapshot()
+        let extracted = extractedAudioURL
+        let sampleRate = audio.sampleRate
+        let cancel = CancelFlag()
+        exportCancel = cancel
+        exportState = ExportState(isRunning: true, phase: "Starting", progress: 0)
+
+        Task {
+            do {
+                var units: [AVAudioUnit] = []
+                for slot in project.audio.plugins where !slot.bypassed {
+                    units.append(try await PluginHost.instantiate(PluginHost.description(for: slot), name: slot.name,
+                                                                  state: slot.state, sampleRate: sampleRate))
+                }
+                let job = ExportJob(info: info, project: project, extractedAudioURL: extracted, renderer: renderer,
+                                    plugins: units, videoURL: videoURL, audioOnlyURL: audioOnlyURL)
+                let report: Exporter.Report = { phase, progress in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.exportState.isRunning else { return }
+                        if self.exportState.phase != phase || abs(self.exportState.progress - progress) > 0.002 || progress >= 1 {
+                            self.exportState.phase = phase
+                            self.exportState.progress = progress
+                        }
+                    }
+                }
+                try await Task.detached(priority: .userInitiated) {
+                    try await Exporter.run(job, cancel: cancel, report: report)
+                }.value
+                exportState = ExportState(isRunning: false, phase: "Done", progress: 1,
+                                          message: "Export finished.", finishedFiles: [videoURL, audioOnlyURL].compactMap { $0 })
+            } catch is CancellationError {
+                exportState = ExportState(isRunning: false, phase: "", progress: 0, message: "Export cancelled.")
+            } catch {
+                exportState = ExportState(isRunning: false, phase: "", progress: 0, message: "Export failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func cancelExport() { exportCancel?.cancel() }
+
+    // MARK: - Presets ("looks")
+
+    static let defaultPresetName = "Default for new sermons"
+
+    func savePreset(named name: String) {
+        capturePluginStates()
+        let preset = StylePreset(name: name, grade: project.grade, audio: project.audio)
+        do {
+            let data = try JSONEncoder.pretty.encode(preset)
+            try data.write(to: Self.presetDirectory.appendingPathComponent(Self.fileSafe(name) + ".json"))
+            refreshPresetNames()
+        } catch {
+            alertMessage = "Could not save preset: \(error.localizedDescription)"
+        }
+    }
+
+    func applyPreset(named name: String, picture: Bool = true, sound: Bool = true) async {
+        guard let preset = loadPreset(named: name) else { return }
+        if picture { project.grade = preset.grade }
+        if sound {
+            for slot in project.audio.plugins { PluginWindows.shared.close(slotID: slot.id) }
+            pluginUnits.removeAll()
+            project.audio = preset.audio
+            // Fresh IDs so plugin instances don't collide with the preset file.
+            for i in project.audio.plugins.indices { project.audio.plugins[i].id = UUID() }
+            await reconcilePlugins()
+        }
+    }
+
+    func deletePreset(named name: String) {
+        try? FileManager.default.removeItem(at: Self.presetDirectory.appendingPathComponent(Self.fileSafe(name) + ".json"))
+        refreshPresetNames()
+    }
+
+    private func loadPreset(named name: String) -> StylePreset? {
+        let url = Self.presetDirectory.appendingPathComponent(Self.fileSafe(name) + ".json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(StylePreset.self, from: data)
+    }
+
+    private func refreshPresetNames() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.presetDirectory, includingPropertiesForKeys: nil)) ?? []
+        presetNames = files.filter { $0.pathExtension == "json" }
+            .compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(StylePreset.self, from: $0) }?.name }
+            .sorted()
+    }
+
+    // MARK: - Saving
+
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.saveNow() }
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    func saveNow() {
+        guard let url = sourceURL else { return }
+        capturePluginStates()
+        do {
+            let data = try JSONEncoder.pretty.encode(project)
+            try data.write(to: Self.projectDirectory.appendingPathComponent(Self.key(for: url) + ".json"), options: .atomic)
+        } catch {
+            NSLog("SermonEdit: could not save project: \(error)")
+        }
+    }
+
+    private func loadSavedProject(for url: URL) -> Project? {
+        let file = Self.projectDirectory.appendingPathComponent(Self.key(for: url) + ".json")
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(Project.self, from: data)
+    }
+
+    // MARK: - Storage locations
+
+    private static func appDirectory(_ base: FileManager.SearchPathDirectory, _ sub: String) -> URL {
+        let root = FileManager.default.urls(for: base, in: .userDomainMask)[0]
+            .appendingPathComponent("SermonEdit", isDirectory: true)
+            .appendingPathComponent(sub, isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    static var projectDirectory: URL { appDirectory(.applicationSupportDirectory, "Projects") }
+    static var presetDirectory: URL { appDirectory(.applicationSupportDirectory, "Presets") }
+    static var cacheDirectory: URL { appDirectory(.cachesDirectory, "Audio") }
+
+    /// Stable (across launches) key for a file path.
+    static func key(for url: URL) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in url.standardizedFileURL.path.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(hash, radix: 16)
+    }
+
+    private static func fileSafe(_ name: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " -_"))
+        return String(name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+    }
+}
+
+extension JSONEncoder {
+    static var pretty: JSONEncoder {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
+    }
+}
