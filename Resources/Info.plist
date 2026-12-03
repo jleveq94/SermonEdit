@@ -8,6 +8,8 @@
     <string>SermonEdit</string>
     <key>CFBundleIdentifier</key>
     <string>app.sermonedit.SermonEdit</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleExecutable</key>
     <string>SermonEdit</string>
     <key>CFBundlePackageType</key>
