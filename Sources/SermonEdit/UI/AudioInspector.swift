@@ -2,90 +2,209 @@ import SwiftUI
 
 struct AudioInspector: View {
     @EnvironmentObject var model: EditorModel
-    @State private var showPluginPicker = false
+    @State var showPluginPicker = false
+
+    private var audio: AudioSettings { model.project.audio }
 
     var body: some View {
         let a = $model.project.audio
-        VStack(alignment: .leading, spacing: 12) {
-            if let status = model.audioStatus {
-                HelpText(status)
-            }
+        let toneChanged = audio.warmth != 0 || audio.mudCut != 0 || audio.presence != 0 || audio.air != 0
 
-            Panel(title: "Sound source", systemImage: "cable.connector") {
-                Picker("Channels", selection: a.channelMode) {
-                    ForEach(ChannelMode.allCases) { Text($0.label).tag($0) }
+        VStack(alignment: .leading, spacing: 0) {
+            // Output meter
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("OUTPUT")
+                        .font(Theme.sectionTitle)
+                        .tracking(0.9)
+                        .foregroundStyle(Theme.textDim)
+                    Text(model.audioStatus ?? (model.isPlaying ? "Playing through your settings" : "Press Space to listen"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
                 }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    LevelMeterView(meter: model.audio.meter, thickness: 6)
+                        .frame(width: 150)
+                    HStack {
+                        ForEach(["-60", "-30", "-12", "0"], id: \.self) { l in
+                            Text(l)
+                            if l != "0" { Spacer() }
+                        }
+                    }
+                    .font(.system(size: 8, design: .monospaced))
+                    .foregroundStyle(Theme.textFaint)
+                    .frame(width: 150)
+                }
+            }
+            .padding(14)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 1) }
+
+            InspectorSection("Source", icon: "cable.connector", isModified: audio.channelMode != .stereo, onReset: {
+                model.project.audio.channelMode = .stereo
+            }) {
+                PickerRow(title: "Channels", selection: a.channelMode, items: ChannelMode.allCases,
+                          tag: { $0 }, label: { $0.label })
                 HelpText("If the soundboard feed is only in one ear, choose that side so the sermon plays in both speakers.")
             }
 
-            Panel(title: "Clean up", systemImage: "sparkles") {
-                Toggle("Rumble filter (low cut)", isOn: a.lowCutEnabled)
-                if model.project.audio.lowCutEnabled {
-                    AdjustSlider(title: "Cut below", value: a.lowCutFrequency, range: 40...200, defaultValue: 80,
+            InspectorSection("Clean Up", icon: "sparkles",
+                             isModified: audio.voiceIsolation || audio.gateEnabled || !audio.lowCutEnabled) {
+                SwitchRow(title: "Rumble Filter (Low Cut)", isOn: a.lowCutEnabled,
+                          help: "Removes stage rumble, HVAC and handling noise")
+                if audio.lowCutEnabled {
+                    AdjustSlider(title: "Cut Below", value: a.lowCutFrequency, range: 40...200, defaultValue: 80,
                                  format: { String(format: "%.0f Hz", $0) },
-                                 help: "Removes stage rumble, HVAC and handling noise. 80–100 Hz is right for most voices.")
+                                 help: "80–100 Hz is right for most voices")
                 }
-                Toggle("Voice isolation (AI noise removal)", isOn: a.voiceIsolation)
+                SwitchRow(title: "Voice Isolation (AI)", isOn: a.voiceIsolation,
+                          help: "Apple's machine-learning noise and echo removal")
                     .disabled(!BuiltInEffects.isSoundIsolationAvailable)
                 if !BuiltInEffects.isSoundIsolationAvailable {
                     HelpText("Voice isolation needs a newer version of macOS.")
-                } else if model.project.audio.voiceIsolation {
+                } else if audio.voiceIsolation {
                     AdjustSlider(title: "Amount", value: a.voiceIsolationAmount, range: 0...1, defaultValue: 0.6,
                                  format: { String(format: "%.0f%%", $0 * 100) },
                                  help: "Removes room echo, fans and crowd noise. Use less for a natural sound.")
                 }
-                Toggle("Noise gate (quiet the gaps)", isOn: a.gateEnabled)
-                if model.project.audio.gateEnabled {
-                    AdjustSlider(title: "Gate strength", value: a.gateAmount, range: 0...1, defaultValue: 0.3,
+                SwitchRow(title: "Noise Gate", isOn: a.gateEnabled, help: "Quiets the background between phrases")
+                if audio.gateEnabled {
+                    AdjustSlider(title: "Strength", value: a.gateAmount, range: 0...1, defaultValue: 0.3,
                                  format: { String(format: "%.0f%%", $0 * 100) })
                 }
             }
 
-            Panel(title: "Tone", systemImage: "slider.vertical.3") {
+            InspectorSection("Tone", icon: "slider.vertical.3", isModified: toneChanged, onReset: {
+                AudioPreset.all[0].apply(&model.project.audio)
+            }) {
                 HStack {
-                    Text("Start from:")
-                    Menu("Preset") {
+                    Text("Preset")
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.text.opacity(0.85))
+                    Spacer()
+                    Menu {
                         ForEach(AudioPreset.all) { preset in
                             Button(preset.name) { preset.apply(&model.project.audio) }
                         }
+                    } label: {
+                        Text("Choose…")
                     }
+                    .menuStyle(.borderlessButton)
                     .fixedSize()
+                    .foregroundStyle(Theme.accent)
                 }
-                AdjustSlider(title: "Warmth (150 Hz)", value: a.warmth, range: -6...6,
+                EQCurveView(settings: audio)
+                    .frame(height: 64)
+                AdjustSlider(title: "Warmth · 150 Hz", value: a.warmth, range: -6...6,
                              format: { String(format: "%+.1f dB", $0) }, help: "Body and fullness of the voice")
-                AdjustSlider(title: "Mud cut (350 Hz)", value: a.mudCut, range: -8...0,
+                AdjustSlider(title: "Mud Cut · 350 Hz", value: a.mudCut, range: -8...0,
                              format: { String(format: "%+.1f dB", $0) }, help: "Removes boxy, boomy room sound")
-                AdjustSlider(title: "Presence (3.5 kHz)", value: a.presence, range: -4...8,
+                AdjustSlider(title: "Presence · 3.5 kHz", value: a.presence, range: -4...8,
                              format: { String(format: "%+.1f dB", $0) }, help: "Makes words clearer and easier to understand")
-                AdjustSlider(title: "Air (10 kHz)", value: a.air, range: -4...6,
-                             format: { String(format: "%+.1f dB", $0) }, help: "Crispness and openness. Too much makes ‘s’ sounds harsh.")
+                AdjustSlider(title: "Air · 10 kHz", value: a.air, range: -4...6,
+                             format: { String(format: "%+.1f dB", $0) }, help: "Crispness. Too much makes ‘s’ sounds harsh.")
             }
 
-            Panel(title: "Level", systemImage: "waveform.path") {
-                Toggle("Leveler (evens out loud and soft parts)", isOn: a.levelerEnabled)
-                if model.project.audio.levelerEnabled {
+            InspectorSection("Dynamics", icon: "waveform.path", isModified: !audio.levelerEnabled || audio.levelerAmount != 0.5) {
+                SwitchRow(title: "Leveler", isOn: a.levelerEnabled, help: "Evens out loud and soft passages")
+                if audio.levelerEnabled {
                     AdjustSlider(title: "Amount", value: a.levelerAmount, range: 0...1, defaultValue: 0.5,
                                  format: { String(format: "%.0f%%", $0 * 100) },
-                                 help: "Pastors often get quiet then loud. Higher = more even, but less natural.")
+                                 help: "Higher = more even, but less natural")
                 }
-                AdjustSlider(title: "Listening volume", value: a.previewGain, range: -12...12,
+                AdjustSlider(title: "Listening Volume", value: a.previewGain, range: -12...12,
                              format: { String(format: "%+.1f dB", $0) },
-                             help: "Only affects what you hear while editing (unless loudness is set to Off when exporting)")
-                HelpText("When you export, the volume is set automatically to the YouTube standard (-14 LUFS) with a limiter so it never distorts.")
+                             help: "Only affects what you hear while editing (unless loudness is Off when exporting)")
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.trim)
+                    Text("Export sets loudness to −14 LUFS with a limiter")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textDim)
+                }
             }
 
-            Panel(title: "Plugins (Waves & other Audio Units)", systemImage: "puzzlepiece.extension") {
-                if model.project.audio.plugins.isEmpty {
-                    HelpText("Add Waves plugins (e.g. Renaissance DeEsser, CLA Vocals, NS1, L2) after the built-in tools. Pick the “Stereo” version of each plugin.")
+            InspectorSection("Plugins", icon: "puzzlepiece.extension", isModified: !audio.plugins.isEmpty) {
+                if audio.plugins.isEmpty {
+                    HelpText("Add Waves or other Audio Unit plugins after the built-in tools. Choose the “Stereo” version of each plugin.")
                 }
-                ForEach(Array(model.project.audio.plugins.enumerated()), id: \.element.id) { index, slot in
-                    PluginRow(slot: slot, index: index, count: model.project.audio.plugins.count)
+                VStack(spacing: 6) {
+                    ForEach(Array(audio.plugins.enumerated()), id: \.element.id) { index, slot in
+                        PluginRow(slot: slot, index: index, count: audio.plugins.count)
+                    }
                 }
-                Button { showPluginPicker = true } label: { Label("Add Plugin…", systemImage: "plus") }
+                ToolButton("Add Plugin…", icon: "plus") { showPluginPicker = true }
                     .disabled(!model.audioReady && model.info?.audioTrack != nil)
             }
         }
         .sheet(isPresented: $showPluginPicker) { PluginPicker() }
+    }
+}
+
+/// Small visual of the tone EQ (approximate, for orientation).
+struct EQCurveView: View {
+    let settings: AudioSettings
+
+    var body: some View {
+        Canvas { ctx, size in
+            // Grid
+            for db in [-6.0, 0, 6] {
+                let y = yFor(db, size)
+                var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
+                ctx.stroke(p, with: .color(db == 0 ? Theme.hairlineStrong : Theme.hairline), lineWidth: 1)
+            }
+            for f in [100.0, 1000, 10000] {
+                let x = xFor(f, size)
+                var p = Path(); p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
+                ctx.stroke(p, with: .color(Theme.hairline), lineWidth: 1)
+            }
+            // Curve
+            var curve = Path()
+            let n = 120
+            for i in 0...n {
+                let f = 20 * pow(1000, Double(i) / Double(n))      // 20 Hz … 20 kHz
+                let pt = CGPoint(x: xFor(f, size), y: yFor(response(f), size))
+                if i == 0 { curve.move(to: pt) } else { curve.addLine(to: pt) }
+            }
+            var fill = curve
+            fill.addLine(to: CGPoint(x: size.width, y: yFor(0, size)))
+            fill.addLine(to: CGPoint(x: 0, y: yFor(0, size)))
+            fill.closeSubpath()
+            ctx.fill(fill, with: .color(Theme.accent.opacity(0.12)))
+            ctx.stroke(curve, with: .color(Theme.accent), lineWidth: 1.5)
+        }
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.well))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func xFor(_ f: Double, _ size: CGSize) -> CGFloat {
+        CGFloat(log10(f / 20) / 3) * size.width
+    }
+
+    private func yFor(_ db: Double, _ size: CGSize) -> CGFloat {
+        size.height / 2 - CGFloat(db / 12) * (size.height / 2 - 4)
+    }
+
+    /// Rough magnitude response (dB) of the tone controls, for display only.
+    private func response(_ f: Double) -> Double {
+        func bell(_ f0: Double, _ gain: Double, _ octaves: Double) -> Double {
+            let d = log2(f / f0) / (octaves / 2)
+            return gain * exp(-d * d)
+        }
+        func shelf(_ f0: Double, _ gain: Double, high: Bool) -> Double {
+            let d = log2(f / f0) * 2.5
+            let s = 1 / (1 + exp(high ? -d : d))
+            return gain * s
+        }
+        var db = shelf(150, settings.warmth, high: false)
+            + bell(350, settings.mudCut, 1.2)
+            + bell(3500, settings.presence, 1.5)
+            + shelf(10_000, settings.air, high: true)
+        if settings.lowCutEnabled && f < settings.lowCutFrequency * 2 {
+            db -= 12 * max(0, log2(settings.lowCutFrequency / f) + 0.25)
+        }
+        return max(-12, min(12, db))
     }
 }
 
@@ -94,47 +213,64 @@ struct PluginRow: View {
     let slot: PluginSlot
     let index: Int
     let count: Int
+    @State var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Toggle("", isOn: Binding(
-                get: { !slot.bypassed },
-                set: { on in
-                    if let i = model.project.audio.plugins.firstIndex(where: { $0.id == slot.id }) {
-                        model.project.audio.plugins[i].bypassed = !on
-                    }
-                }))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .help("On / bypass")
-            VStack(alignment: .leading, spacing: 0) {
-                Text(slot.name).lineLimit(1)
-                Text(model.isPluginLoaded(slot.id) ? slot.manufacturer : "Not available — skipped")
-                    .font(.caption)
-                    .foregroundStyle(model.isPluginLoaded(slot.id) ? Color.secondary : Color.red)
+        let loaded = model.isPluginLoaded(slot.id)
+        HStack(spacing: 10) {
+            Text("\(index + 1)")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(Theme.textFaint)
+                .frame(width: 12)
+            Button {
+                if let i = model.project.audio.plugins.firstIndex(where: { $0.id == slot.id }) {
+                    model.project.audio.plugins[i].bypassed.toggle()
+                }
+            } label: {
+                Image(systemName: "power")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(slot.bypassed || !loaded ? Theme.textFaint : Theme.accent)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(slot.bypassed ? Theme.well : Theme.accent.opacity(0.15)))
             }
-            Spacer()
-            Button("Edit") { model.showPluginUI(slot.id) }
-                .disabled(!model.isPluginLoaded(slot.id))
-            Button { model.movePlugin(slot.id, by: -1) } label: { Image(systemName: "arrow.up") }
-                .buttonStyle(.borderless).disabled(index == 0)
-            Button { model.movePlugin(slot.id, by: 1) } label: { Image(systemName: "arrow.down") }
-                .buttonStyle(.borderless).disabled(index == count - 1)
-            Button { model.removePlugin(slot.id) } label: { Image(systemName: "trash") }
-                .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .help(slot.bypassed ? "Turn on" : "Bypass")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(slot.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(slot.bypassed ? Theme.textDim : Theme.text)
+                    .lineLimit(1)
+                Text(loaded ? slot.manufacturer : "Not available — skipped")
+                    .font(.system(size: 10))
+                    .foregroundStyle(loaded ? Theme.textFaint : Theme.danger)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 0) {
+                IconButton(icon: "chevron.up", size: 10, help: "Move earlier") { model.movePlugin(slot.id, by: -1) }
+                    .disabled(index == 0)
+                IconButton(icon: "chevron.down", size: 10, help: "Move later") { model.movePlugin(slot.id, by: 1) }
+                    .disabled(index == count - 1)
+                IconButton(icon: "trash", size: 10, help: "Remove") { model.removePlugin(slot.id) }
+            }
+            .opacity(hovering ? 1 : 0)
+            ToolButton("Edit", icon: "slider.horizontal.3") { model.showPluginUI(slot.id) }
+                .disabled(!loaded)
         }
-        .padding(6)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Theme.raisedHover : Theme.raised.opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.hairline, lineWidth: 1))
+        .onHover { hovering = $0 }
     }
 }
 
 struct PluginPicker: View {
     @EnvironmentObject var model: EditorModel
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
-    @State private var selection: AvailablePlugin.ID?
-    @State private var adding = false
+    @State var search = ""
+    @State var selection: AvailablePlugin.ID?
+    @State var adding = false
 
     private var filtered: [AvailablePlugin] {
         let q = search.lowercased().trimmingCharacters(in: .whitespaces)
@@ -143,27 +279,43 @@ struct PluginPicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Add an Audio Unit plugin").font(.title3.bold())
-            TextField("Search (e.g. “Waves”, “DeEsser”, “L2”)", text: $search)
-                .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(Theme.accent)
+                Text("Add Plugin").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textFaint)
+                TextField("Search, e.g. “Waves”, “DeEsser”, “CLA”", text: $search)
+                    .textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.well))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairline, lineWidth: 1))
+
             List(filtered, selection: $selection) { p in
                 HStack {
-                    Text(p.name)
+                    Text(p.name).foregroundStyle(Theme.text)
                     Spacer()
-                    Text(p.manufacturerName).foregroundStyle(.secondary)
+                    Text(p.manufacturerName).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 }
                 .tag(p.id)
             }
+            .scrollContentBackground(.hidden)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.well))
             .frame(minHeight: 320)
+
             if model.availablePlugins.isEmpty {
                 HelpText("No plugins found. Install Waves plugins with Waves Central (make sure the AU format is installed), then reopen this window.")
             }
             HStack {
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Spacer()
                 if adding { ProgressView().controlSize(.small) }
-                Button("Add") {
+                Button("Add Plugin") {
                     guard let id = selection, let p = model.availablePlugins.first(where: { $0.id == id }) else { return }
                     adding = true
                     Task {
@@ -172,12 +324,14 @@ struct PluginPicker: View {
                         dismiss()
                     }
                 }
+                .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(selection == nil || adding)
             }
         }
-        .padding(18)
-        .frame(width: 520, height: 500)
+        .padding(20)
+        .frame(width: 540, height: 520)
+        .background(Theme.panel)
         .onAppear { model.refreshAvailablePlugins() }
     }
 }

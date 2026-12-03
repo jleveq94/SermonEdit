@@ -27,6 +27,12 @@ final class EditMathTests: XCTestCase {
         XCTAssertEqual(EditMath.skipTarget(for: 95, duration: 100, trimStart: 10, trimEnd: 90, cuts: cuts), .infinity)
     }
 
+    func testTimecode() {
+        XCTAssertEqual(EditMath.timecode(0, fps: 30), "00:00:00:00")
+        XCTAssertEqual(EditMath.timecode(3661.5, fps: 30), "01:01:01:15")
+        XCTAssertEqual(EditMath.timecode(59.99, fps: 29.97), "00:00:59:29")
+    }
+
     func testTitleOpacityFades() {
         let t = TitleOverlay(start: 10, duration: 6)
         XCTAssertEqual(t.opacity(at: 9), 0)

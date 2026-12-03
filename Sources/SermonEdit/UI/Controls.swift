@@ -1,6 +1,37 @@
 import SwiftUI
 
-/// Labelled slider. Double-click the label to reset.
+// MARK: - Theme
+
+/// Dark, neutral "grading suite" palette with the warm amber from the app icon.
+enum Theme {
+    static let window = Color(red: 0.071, green: 0.075, blue: 0.090)
+    static let panel = Color(red: 0.098, green: 0.102, blue: 0.122)
+    static let raised = Color(red: 0.137, green: 0.145, blue: 0.169)
+    static let raisedHover = Color(red: 0.170, green: 0.178, blue: 0.205)
+    static let well = Color(red: 0.055, green: 0.058, blue: 0.070)
+    static let hairline = Color.white.opacity(0.07)
+    static let hairlineStrong = Color.white.opacity(0.13)
+
+    static let text = Color.white.opacity(0.90)
+    static let textDim = Color.white.opacity(0.56)
+    static let textFaint = Color.white.opacity(0.32)
+
+    static let accent = Color(red: 0.965, green: 0.643, blue: 0.361)   // amber
+    static let accentDeep = Color(red: 0.902, green: 0.475, blue: 0.282)
+    static let danger = Color(red: 0.937, green: 0.341, blue: 0.341)
+    static let trim = Color(red: 0.420, green: 0.835, blue: 0.584)
+    static let titleLane = Color(red: 0.443, green: 0.616, blue: 1.000)
+
+    static let mono = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let label = Font.system(size: 11.5)
+    static let sectionTitle = Font.system(size: 10.5, weight: .semibold)
+}
+
+// MARK: - Professional slider
+
+/// Thin-track slider. The fill grows from the default value (centre for
+/// bipolar controls), the value turns amber when changed, double-click the
+/// name or click ↺ to reset.
 struct AdjustSlider: View {
     let title: String
     @Binding var value: Double
@@ -9,41 +40,168 @@ struct AdjustSlider: View {
     var format: (Double) -> String = { String(format: "%+.0f", $0 * 100) }
     var help: String?
 
+    @State var hovering = false
+    @State var dragging = false
+
+    private var span: Double { range.upperBound - range.lowerBound }
+    private var changed: Bool { abs(value - defaultValue) > span * 0.0005 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
                 Text(title)
-                Spacer()
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.text.opacity(0.85))
+                Spacer(minLength: 4)
+                if changed {
+                    Button { withAnimation(.easeOut(duration: 0.15)) { value = defaultValue } } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Theme.textDim)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(hovering ? 1 : 0)
+                    .help("Reset")
+                }
                 Text(format(value))
-                    .monospacedDigit()
-                    .foregroundStyle(abs(value - defaultValue) < 0.0001 ? .secondary : .primary)
+                    .font(Theme.mono)
+                    .foregroundStyle(changed ? Theme.accent : Theme.textDim)
+                    .frame(minWidth: 54, alignment: .trailing)
             }
-            .font(.callout)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = defaultValue }
-            Slider(value: $value, in: range)
-                .controlSize(.small)
+
+            GeometryReader { geo in
+                let w = max(geo.size.width, 1)
+                let frac: (Double) -> CGFloat = { CGFloat((min(max($0, range.lowerBound), range.upperBound) - range.lowerBound) / span) }
+                let x = frac(value) * w
+                let x0 = frac(defaultValue) * w
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Theme.well)
+                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+                        .frame(height: 4)
+                    Rectangle()
+                        .fill(LinearGradient(colors: [Theme.accentDeep, Theme.accent], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(abs(x - x0), 0), height: 4)
+                        .offset(x: min(x, x0))
+                        .opacity(changed ? 1 : 0)
+                    if x0 > 1 && x0 < w - 1 {
+                        Rectangle()
+                            .fill(Theme.textFaint)
+                            .frame(width: 1, height: 8)
+                            .offset(x: x0 - 0.5)
+                    }
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: dragging || hovering ? 13 : 11, height: dragging || hovering ? 13 : 11)
+                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .overlay(Circle().stroke(changed ? Theme.accent : Color.clear, lineWidth: 1.5))
+                        .offset(x: x - (dragging || hovering ? 6.5 : 5.5))
+                }
+                .frame(width: w, height: 16)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { g in
+                            dragging = true
+                            let f = Double(min(max(g.location.x / w, 0), 1))
+                            var v = range.lowerBound + f * span
+                            // Gentle snap to the default so "zero" is easy to hit.
+                            if abs(v - defaultValue) < span * 0.015 { v = defaultValue }
+                            value = v
+                        }
+                        .onEnded { _ in dragging = false }
+                )
+            }
+            .frame(height: 16)
         }
+        .onHover { hovering = $0 }
         .help(help ?? "Double-click the name to reset")
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
-struct Panel<Content: View>: View {
+// MARK: - Inspector section
+
+/// Collapsible inspector section with an uppercase header and optional reset.
+struct InspectorSection<Content: View>: View {
     let title: String
-    var systemImage: String?
-    @ViewBuilder var content: Content
+    let icon: String
+    var isModified: Bool
+    var onReset: (() -> Void)?
+    let content: Content
+
+    @State var expanded = true
+    @State var hovering = false
+
+    init(_ title: String, icon: String, isModified: Bool = false, onReset: (() -> Void)? = nil,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.icon = icon
+        self.isModified = isModified
+        self.onReset = onReset
+        self.content = content()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                if let systemImage { Image(systemName: systemImage).foregroundStyle(.secondary) }
-                Text(title).font(.headline)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Theme.textFaint)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 10)
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isModified ? Theme.accent : Theme.textDim)
+                    .frame(width: 16)
+                Text(title.uppercased())
+                    .font(Theme.sectionTitle)
+                    .tracking(0.9)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textDim)
+                if isModified {
+                    Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                }
+                Spacer()
+                if let onReset, isModified {
+                    Button("Reset") { withAnimation(.easeOut(duration: 0.15)) { onReset() } }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.textDim)
+                        .opacity(hovering ? 1 : 0.0)
+                }
             }
-            content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() } }
+            .onHover { hovering = $0 }
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 14) {
+                    content
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 16)
+                .transition(.opacity)
+            }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Rounded card used in sheets and lists.
+struct Card<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) { content }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.raised.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -52,59 +210,361 @@ struct HelpText: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(.system(size: 10.5))
+            .foregroundStyle(Theme.textFaint)
             .fixedSize(horizontal: false, vertical: true)
+            .lineSpacing(1.5)
     }
 }
 
-/// Colour wheel for shadows / midtones / highlights.
+/// Label + switch row.
+struct SwitchRow: View {
+    let title: String
+    @Binding var isOn: Bool
+    var help: String?
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(Theme.label)
+                .foregroundStyle(Theme.text.opacity(isOn ? 0.9 : 0.7))
+            Spacer()
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .tint(Theme.accent)
+        }
+        .help(help ?? title)
+    }
+}
+
+/// Label + menu picker row.
+struct PickerRow<T: Hashable, Item: Identifiable & Hashable>: View {
+    let title: String
+    @Binding var selection: T
+    let items: [Item]
+    let tag: (Item) -> T
+    let label: (Item) -> String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(Theme.label)
+                .foregroundStyle(Theme.text.opacity(0.85))
+            Spacer()
+            Picker("", selection: $selection) {
+                ForEach(items) { Text(label($0)).tag(tag($0)) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+    }
+}
+
+// MARK: - Buttons
+
+struct KeyCap: View {
+    let key: String
+    init(_ key: String) { self.key = key }
+    var body: some View {
+        Text(key)
+            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(Theme.textDim)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 17, minHeight: 16)
+            .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.well))
+            .overlay(RoundedRectangle(cornerRadius: 3.5).stroke(Theme.hairlineStrong, lineWidth: 1))
+    }
+}
+
+/// Toolbar-style button with icon, label and optional shortcut keycap.
+struct ToolButton: View {
+    let title: String
+    let icon: String
+    var key: String?
+    var tint: Color = Theme.text
+    var prominent = false
+    let action: () -> Void
+
+    @State var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ title: String, icon: String, key: String? = nil, tint: Color = Theme.text, prominent: Bool = false,
+         action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.key = key
+        self.tint = tint
+        self.prominent = prominent
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                if let key { KeyCap(key) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .foregroundStyle(prominent ? tint : Theme.text.opacity(isEnabled ? 0.9 : 0.35))
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(prominent ? tint.opacity(hovering ? 0.28 : 0.2) : (hovering ? Theme.raisedHover : Theme.raised))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(prominent ? tint.opacity(0.55) : Theme.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Borderless circular icon button (transport controls).
+struct IconButton: View {
+    let icon: String
+    var size: CGFloat = 13
+    var isActive = false
+    var help: String
+    let action: () -> Void
+
+    @State var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(isActive ? Theme.accent : (hovering ? Theme.text : Theme.textDim))
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(hovering || isActive ? Theme.raised : Color.clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+/// Amber primary action button.
+struct PrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PrimaryButtonBody(configuration: configuration)
+    }
+
+    private struct PrimaryButtonBody: View {
+        let configuration: ButtonStyle.Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.black.opacity(isEnabled ? 0.85 : 0.4))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(LinearGradient(colors: [Theme.accent, Theme.accentDeep], startPoint: .top, endPoint: .bottom))
+                        .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.35)
+                )
+        }
+    }
+}
+
+/// Neutral secondary button.
+struct SecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 7).fill(configuration.isPressed ? Theme.raisedHover : Theme.raised))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairline, lineWidth: 1))
+    }
+}
+
+// MARK: - Level meter
+
+/// Stereo peak meter (green → yellow → red) with peak-hold ticks.
+struct LevelMeterView: View {
+    let meter: LevelMeter
+    var vertical = false
+    var thickness: CGFloat = 5
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1.0 / 30)) { _ in
+            let r = meter.read()
+            let layout = vertical ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 2))
+            layout {
+                bar(level: r.level.0, peak: r.peak.0)
+                bar(level: r.level.1, peak: r.peak.1)
+            }
+        }
+    }
+
+    private func fraction(_ db: Double) -> CGFloat {
+        CGFloat((db - LevelMeter.floor) / -LevelMeter.floor).clamped(to: 0...1)
+    }
+
+    private func bar(level: Double, peak: Double) -> some View {
+        GeometryReader { geo in
+            let length = vertical ? geo.size.height : geo.size.width
+            let gradient = LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.30, green: 0.80, blue: 0.48), location: 0),
+                    .init(color: Color(red: 0.30, green: 0.80, blue: 0.48), location: 0.70),
+                    .init(color: Color(red: 0.98, green: 0.80, blue: 0.30), location: 0.85),
+                    .init(color: Theme.danger, location: 1),
+                ],
+                startPoint: vertical ? .bottom : .leading,
+                endPoint: vertical ? .top : .trailing)
+            ZStack(alignment: vertical ? .bottom : .leading) {
+                RoundedRectangle(cornerRadius: 1.5).fill(Theme.well)
+                gradient
+                    .mask(alignment: vertical ? .bottom : .leading) {
+                        Rectangle().frame(
+                            width: vertical ? nil : length * fraction(level),
+                            height: vertical ? length * fraction(level) : nil)
+                    }
+                Rectangle()
+                    .fill(peak > -1 ? Theme.danger : Color.white.opacity(0.8))
+                    .frame(width: vertical ? nil : 1.5, height: vertical ? 1.5 : nil)
+                    .offset(x: vertical ? 0 : max(0, length * fraction(peak) - 1.5),
+                            y: vertical ? -max(0, length * fraction(peak) - 1.5) : 0)
+                    .opacity(peak > LevelMeter.floor + 1 ? 1 : 0)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 1.5))
+        }
+        .frame(width: vertical ? thickness : nil, height: vertical ? nil : thickness)
+    }
+}
+
+extension Comparable {
+    func clamped(to r: ClosedRange<Self>) -> Self { min(max(self, r.lowerBound), r.upperBound) }
+}
+
+// MARK: - Colour wheel
+
+/// Shadows / midtones / highlights wheel. Drag the puck toward a colour;
+/// the slider below changes the brightness of that range.
 struct ColorWheel: View {
     let title: String
     @Binding var value: WheelValue
 
-    private static let hues: [Color] = stride(from: 0.0, through: 1.0, by: 1.0 / 12).map {
+    @State var hovering = false
+
+    private static let hues: [Color] = stride(from: 0.0, through: 1.0, by: 1.0 / 24).map {
         let c = ColorMath.hueColor($0)
-        return Color(red: c.0, green: c.1, blue: c.2)
+        // Slightly muted, like grading-suite wheels.
+        return Color(red: 0.25 + c.0 * 0.6, green: 0.25 + c.1 * 0.6, blue: 0.25 + c.2 * 0.6)
     }
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text(title).font(.caption.bold())
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Text(title.uppercased())
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(value.isNeutral ? Theme.textDim : Theme.accent)
+                if !value.isNeutral {
+                    Button { withAnimation(.easeOut(duration: 0.15)) { value = WheelValue() } } label: {
+                        Image(systemName: "arrow.counterclockwise").font(.system(size: 8, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.textDim)
+                    .help("Reset")
+                }
+            }
             GeometryReader { geo in
                 let size = min(geo.size.width, geo.size.height)
                 let r = size / 2
                 ZStack {
-                    Circle().fill(AngularGradient(colors: Self.hues, center: .center))
-                    Circle().fill(RadialGradient(colors: [Color(white: 0.5), Color(white: 0.5).opacity(0)],
-                                                 center: .center, startRadius: 0, endRadius: r))
-                    Circle().stroke(Color.primary.opacity(0.3), lineWidth: 1)
+                    Circle().fill(Theme.well)
                     Circle()
-                        .stroke(Color.white, lineWidth: 2)
-                        .background(Circle().fill(Color.black.opacity(0.25)))
-                        .frame(width: 12, height: 12)
-                        .position(x: r + CGFloat(value.x) * r, y: r + CGFloat(value.y) * r)
+                        .strokeBorder(AngularGradient(colors: Self.hues, center: .center), lineWidth: 5)
+                    Circle()
+                        .fill(AngularGradient(colors: Self.hues, center: .center))
+                        .padding(7)
+                        .opacity(0.22)
+                    Circle()
+                        .fill(RadialGradient(colors: [Theme.well.opacity(0.95), Theme.well.opacity(0)],
+                                             center: .center, startRadius: 0, endRadius: r * 0.85))
+                        .padding(7)
+                    // Crosshair
+                    Rectangle().fill(Theme.hairlineStrong).frame(width: size * 0.5, height: 1)
+                    Rectangle().fill(Theme.hairlineStrong).frame(width: 1, height: size * 0.5)
+                    // Line from centre to puck
+                    Path { p in
+                        p.move(to: CGPoint(x: r, y: r))
+                        p.addLine(to: CGPoint(x: r + CGFloat(value.x) * (r - 9), y: r + CGFloat(value.y) * (r - 9)))
+                    }
+                    .stroke(Theme.accent.opacity(0.6), lineWidth: 1)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Theme.accent, lineWidth: value.isNeutral ? 0 : 2))
+                        .shadow(color: .black.opacity(0.6), radius: 2, y: 1)
+                        .position(x: r + CGFloat(value.x) * (r - 9), y: r + CGFloat(value.y) * (r - 9))
                 }
                 .frame(width: size, height: size)
                 .contentShape(Circle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                    var dx = Double((g.location.x - r) / r)
-                    var dy = Double((g.location.y - r) / r)
+                    let usable = Double(r - 9)
+                    var dx = Double(g.location.x - r) / usable
+                    var dy = Double(g.location.y - r) / usable
                     let len = (dx * dx + dy * dy).squareRoot()
                     if len > 1 { dx /= len; dy /= len }
-                    // Fine control: the wheel is gentle near the centre.
+                    if len < 0.06 { dx = 0; dy = 0 }   // snap to neutral
                     value.x = dx
                     value.y = dy
                 })
+                .onTapGesture(count: 2) { value.x = 0; value.y = 0 }
             }
             .aspectRatio(1, contentMode: .fit)
-            Slider(value: $value.master, in: -1...1)
-                .controlSize(.mini)
-                .help("Brightness of this range")
-            Button("Reset") { value = WheelValue() }
-                .buttonStyle(.link)
-                .font(.caption)
-                .disabled(value.isNeutral)
+
+            MiniSlider(value: $value.master)
         }
+    }
+}
+
+/// Compact bipolar slider used under the colour wheels.
+struct MiniSlider: View {
+    @Binding var value: Double
+
+    var body: some View {
+        VStack(spacing: 3) {
+            GeometryReader { geo in
+                let w = max(geo.size.width, 1)
+                let x = CGFloat((value + 1) / 2) * w
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.well).frame(height: 3)
+                    Rectangle().fill(Theme.accent)
+                        .frame(width: abs(x - w / 2), height: 3)
+                        .offset(x: min(x, w / 2))
+                    Rectangle().fill(Theme.textFaint).frame(width: 1, height: 6).offset(x: w / 2 - 0.5)
+                    Circle().fill(Color.white).frame(width: 9, height: 9).offset(x: x - 4.5)
+                }
+                .frame(width: w, height: 12)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                    var v = Double(min(max(g.location.x / w, 0), 1)) * 2 - 1
+                    if abs(v) < 0.03 { v = 0 }
+                    value = v
+                })
+                .onTapGesture(count: 2) { value = 0 }
+            }
+            .frame(height: 12)
+            Text(String(format: "%+.0f", value * 100))
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(abs(value) > 0.0005 ? Theme.accent : Theme.textFaint)
+        }
+        .help("Brightness of this range. Double-click to reset.")
     }
 }

@@ -95,6 +95,18 @@ enum EditMath {
         return .infinity
     }
 
+    /// Broadcast-style timecode HH:MM:SS:FF.
+    static func timecode(_ seconds: Double, fps: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "00:00:00:00" }
+        let rate = max(1, Int(fps.rounded()))
+        let totalFrames = Int((seconds * Double(rate)).rounded(.down))
+        let f = totalFrames % rate
+        let s = (totalFrames / rate) % 60
+        let m = (totalFrames / rate / 60) % 60
+        let h = totalFrames / rate / 3600
+        return String(format: "%02d:%02d:%02d:%02d", h, m, s, f)
+    }
+
     static func formatTime(_ seconds: Double, showFrames: Bool = false, fps: Double = 30) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "--:--" }
         let total = Int(seconds)

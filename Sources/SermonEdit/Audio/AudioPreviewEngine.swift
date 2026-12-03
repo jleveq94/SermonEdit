@@ -19,6 +19,9 @@ final class AudioPreviewEngine {
     private let chunkFrames: AVAudioFrameCount = 8192
     private let maxInFlight = 6
 
+    /// Output levels for the on-screen meters.
+    let meter = LevelMeter()
+
     private(set) var isPlaying = false
     var sampleRate: Double { reader?.sampleRate ?? 48_000 }
     var hasAudio: Bool { reader != nil }
@@ -69,6 +72,11 @@ final class AudioPreviewEngine {
             engine.connect(a, to: b, format: format)
         }
         engine.connect(limiter, to: engine.mainMixerNode, format: format)
+        engine.mainMixerNode.removeTap(onBus: 0)
+        let meter = self.meter
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+            meter.ingest(buffer)
+        }
         engine.prepare()
         try engine.start()
         if wasPlaying { play(from: resumeAt) }
@@ -130,5 +138,55 @@ final class AudioPreviewEngine {
     func shutdown() {
         stop()
         engine.stop()
+    }
+}
+
+/// Thread-safe peak meter with standard ballistics (instant attack, ~20 dB/s fall,
+/// 1.5 s peak hold). Written from the audio thread, read by the UI.
+final class LevelMeter: @unchecked Sendable {
+    struct Reading {
+        var level: (Double, Double)   // dBFS
+        var peak: (Double, Double)    // held peak, dBFS
+    }
+
+    static let floor = -60.0
+    private let lock = NSLock()
+    private var incoming: (Float, Float) = (0, 0)
+    private var shown: (Double, Double) = (floor, floor)
+    private var held: (Double, Double) = (floor, floor)
+    private var heldAt: (Date, Date) = (.distantPast, .distantPast)
+    private var lastRead = Date()
+
+    func ingest(_ buffer: AVAudioPCMBuffer) {
+        guard let ch = buffer.floatChannelData else { return }
+        let n = Int(buffer.frameLength)
+        let count = Int(buffer.format.channelCount)
+        var peaks: [Float] = [0, 0]
+        for c in 0..<min(count, 2) {
+            var p: Float = 0
+            let d = ch[c]
+            for i in 0..<n { p = max(p, abs(d[i])) }
+            peaks[c] = p
+        }
+        if count == 1 { peaks[1] = peaks[0] }
+        lock.lock()
+        incoming = (max(incoming.0, peaks[0]), max(incoming.1, peaks[1]))
+        lock.unlock()
+    }
+
+    func read() -> Reading {
+        let now = Date()
+        lock.lock(); defer { lock.unlock() }
+        let dt = now.timeIntervalSince(lastRead)
+        lastRead = now
+        func db(_ v: Float) -> Double { v > 0 ? max(Self.floor, 20 * log10(Double(v))) : Self.floor }
+        let fall = 20.0 * dt
+        let new = (db(incoming.0), db(incoming.1))
+        incoming = (0, 0)
+        shown.0 = max(new.0, shown.0 - fall)
+        shown.1 = max(new.1, shown.1 - fall)
+        if shown.0 >= held.0 || now.timeIntervalSince(heldAt.0) > 1.5 { held.0 = shown.0; heldAt.0 = now }
+        if shown.1 >= held.1 || now.timeIntervalSince(heldAt.1) > 1.5 { held.1 = shown.1; heldAt.1 = now }
+        return Reading(level: shown, peak: held)
     }
 }

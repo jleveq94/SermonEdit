@@ -20,6 +20,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published var compareOriginal = false { didSet { pushRenderState() } }
     @Published var skipRemovedParts = true
+    @Published var timelineZoom: Double = 1
     @Published private(set) var audioStatus: String?
     @Published private(set) var audioReady = false
     @Published var alertMessage: String?

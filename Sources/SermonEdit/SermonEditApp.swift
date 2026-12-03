@@ -12,8 +12,11 @@ struct SermonEditApp: App {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 1100, minHeight: 720)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
                 .onAppear { KeyboardShortcuts.install(model: model) }
         }
+        .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open Video…") { presentOpenPanel(model: model) }
@@ -31,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched straight from `swift run` (no app bundle).
         NSApp.setActivationPolicy(.regular)
+        // The editor is designed as a dark grading suite, like pro colour tools.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.activate(ignoringOtherApps: true)
     }
 
