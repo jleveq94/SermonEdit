@@ -150,9 +150,15 @@ final class PluginWindows {
         let bundleURL = raw.load(fromByteOffset: 0, as: Unmanaged<CFURL>.self).takeUnretainedValue() as URL
         let className = raw.load(fromByteOffset: MemoryLayout<UnsafeRawPointer>.stride, as: Unmanaged<CFString>.self).takeUnretainedValue() as String
         guard let bundle = Bundle(url: bundleURL), bundle.load(),
-              let cls = bundle.classNamed(className) as? NSObject.Type,
-              let factory = cls.init() as? AUCocoaUIBase else { return nil }
-        return factory.uiView(forAudioUnit: au, with: NSSize(width: 600, height: 400))
+              let cls = bundle.classNamed(className) as? NSObject.Type else { return nil }
+        let factory = cls.init()
+        // Call -uiViewForAudioUnit:withSize: (the AUCocoaUIBase protocol) directly,
+        // since that protocol isn't visible to Swift in every SDK.
+        let sel = NSSelectorFromString("uiViewForAudioUnit:withSize:")
+        guard factory.responds(to: sel), let imp = factory.method(for: sel) else { return nil }
+        typealias ViewFactoryFn = @convention(c) (AnyObject, Selector, AudioUnit, NSSize) -> Unmanaged<NSView>?
+        let fn = unsafeBitCast(imp, to: ViewFactoryFn.self)
+        return fn(factory, sel, au, NSSize(width: 600, height: 400))?.takeUnretainedValue()
     }
 
     private static func genericView(for unit: AVAudioUnit) -> NSView? {
