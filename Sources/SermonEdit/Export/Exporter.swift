@@ -54,7 +54,13 @@ enum Exporter {
 
         // 3. Audio only (podcast)
         if let audioOnlyURL = job.audioOnlyURL, let processed = processedForAudioOnly {
-            try encodeAudioOnly(from: processed, to: audioOnlyURL, cancel: cancel, report: report)
+            if audioOnlyURL.pathExtension.lowercased() == "mp3" {
+                try encodeMP3(from: processed, to: audioOnlyURL, quality: settings.mp3Quality,
+                              title: job.info.asset.url.deletingPathExtension().lastPathComponent,
+                              cancel: cancel, report: report)
+            } else {
+                try encodeAudioOnly(from: processed, to: audioOnlyURL, cancel: cancel, report: report)
+            }
         }
     }
 
@@ -152,6 +158,28 @@ enum Exporter {
                 try output.write(from: buf)
                 report("Saving audio file", Double(input.framePosition) / Double(max(input.length, 1)))
             }
+        }
+    }
+
+    private static func encodeMP3(from processed: URL, to url: URL, quality: MP3Quality, title: String,
+                                  cancel: CancelFlag, report: @escaping Report) throws {
+        try? FileManager.default.removeItem(at: url)
+        let input = try AVAudioFile(forReading: processed)
+        do {
+            let encoder = try MP3Encoder(url: url, sampleRate: input.processingFormat.sampleRate,
+                                         bitrate: quality.bitrate, mono: quality.mono, title: title)
+            let buf = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 32768)!
+            while input.framePosition < input.length {
+                if cancel.isCancelled {
+                    try? FileManager.default.removeItem(at: url)
+                    throw CancellationError()
+                }
+                try input.read(into: buf)
+                if buf.frameLength == 0 { break }
+                try encoder.encode(buf)
+                report("Saving MP3", Double(input.framePosition) / Double(max(input.length, 1)))
+            }
+            try encoder.finish()
         }
     }
 

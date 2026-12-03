@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 struct ExportSheet: View {
     @EnvironmentObject var model: EditorModel
     @Environment(\.dismiss) private var dismiss
-    @State private var audioAsWAV = false
 
     var body: some View {
         let e = $model.project.export
@@ -37,11 +36,15 @@ struct ExportSheet: View {
                     Picker("Loudness", selection: e.audioOnlyLoudness) {
                         ForEach(LoudnessTarget.allCases) { Text($0.label).tag($0) }
                     }
-                    Picker("File type", selection: $audioAsWAV) {
-                        Text("M4A (AAC 192 kbps) — for podcasts").tag(false)
-                        Text("WAV (24-bit) — lossless").tag(true)
+                    Picker("File type", selection: e.audioOnlyFormat) {
+                        ForEach(AudioFileFormat.allCases) { Text($0.label).tag($0) }
                     }
-                    HelpText("Apple Podcasts, Spotify and most podcast hosts accept M4A. If your host requires MP3, convert the WAV there.")
+                    if model.project.export.audioOnlyFormat == .mp3 {
+                        Picker("MP3 quality", selection: e.mp3Quality) {
+                            ForEach(MP3Quality.allCases) { Text($0.label).tag($0) }
+                        }
+                    }
+                    HelpText("MP3 is accepted everywhere (Apple Podcasts, Spotify, church websites). Mono is ideal for a single speaker and halves the file size.")
                 }
             }
 
@@ -105,7 +108,7 @@ struct ExportSheet: View {
         let s = model.project.export
         var videoURL: URL?
         var audioURL: URL?
-        let audioExt = audioAsWAV ? "wav" : "m4a"
+        let audioExt = s.audioOnlyFormat.fileExtension
 
         if s.exportVideo {
             let panel = NSSavePanel()
@@ -120,7 +123,11 @@ struct ExportSheet: View {
         } else if s.exportAudioOnly {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = baseName() + "." + audioExt
-            panel.allowedContentTypes = [audioAsWAV ? .wav : .mpeg4Audio]
+            switch s.audioOnlyFormat {
+            case .mp3: panel.allowedContentTypes = [.mp3]
+            case .m4a: panel.allowedContentTypes = [.mpeg4Audio]
+            case .wav: panel.allowedContentTypes = [.wav]
+            }
             panel.canCreateDirectories = true
             guard panel.runModal() == .OK, let url = panel.url else { return }
             audioURL = url

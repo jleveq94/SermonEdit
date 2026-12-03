@@ -2,7 +2,7 @@
 
 A simple Mac app for finishing recorded sermons: fix the picture, make the voice sound professional, trim the ends, cut out sections, add titles, and export for YouTube and podcasts.
 
-It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later**, using Apple's own video and audio engines. It does not depend on any outside libraries.
+It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later**, using Apple's own video and audio engines. The only outside code is the open-source LAME MP3 encoder, which is included and built automatically.
 
 ## What it does
 
@@ -34,7 +34,7 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 - **YouTube / Web:** HEVC 10-bit `.mp4` (recommended)
 - **Most compatible:** H.264 `.mp4`
 - **Archive master:** ProRes 422 HQ `.mov`
-- **Audio only:** M4A for podcasts, or WAV
+- **Audio only:** MP3 for podcasts (mono 128 kbps recommended for speech, about 58 MB per hour), M4A, or WAV
 
 **Saved automatically:** your edits return when you reopen the same video. Save a **Look** (picture and sound, including plugin settings) and choose **Use for all new sermons**, and every new recording starts already corrected.
 
@@ -85,7 +85,7 @@ Good Waves choices for sermons, in this order: **NS1** (noise) → **Renaissance
 3. To remove a section, press **X** at its start and **X** again at its end.
 4. In **Picture**, click **Auto Light**, then fine-tune. In **Audio**, choose a tone preset.
 5. In **Titles**, add a lower third with the sermon title and speaker.
-6. Click **Export**, choose **YouTube / Web**, and tick **Also export an audio file** for the podcast.
+6. Click **Export**, choose **YouTube / Web**, and tick **Also export an audio file** to get an MP3 for the podcast at the same time.
 
 After the first week, save your settings as a Look and click **Use for all new sermons**. From then on, step 4 is usually already done.
 
@@ -120,9 +120,12 @@ Sources/SermonEdit/
   Core/     Models, cut/trim math, color math, .cube LUT reader, loudness meter (EBU R128)
   Video/    GPU frame renderer (Core Image, 16-bit float) and custom 10-bit compositor
   Audio/    Built-in effects, real-time preview engine, Audio Unit (Waves) hosting, offline renderer
-  Export/   Two-pass audio (process → measure loudness → limit) and AVAssetWriter video export
+  Export/   Two-pass audio (process → measure loudness → limit), AVAssetWriter video export, MP3 encoder
+  ../CLame/ LAME MP3 encoder (C source, built with the app)
   UI/       SwiftUI interface
 Tests/      Unit tests for the math (run with `swift test`)
 ```
+
+MP3 encoding uses [LAME](https://lame.sourceforge.io) 3.100 (encoder only), included in `Sources/CLame` under the LGPL license (see `Sources/CLame/COPYING.LGPL`).
 
 Project files are saved in `~/Library/Application Support/SermonEdit`, and decoded audio is cached in `~/Library/Caches/SermonEdit`. You can delete the cache at any time.

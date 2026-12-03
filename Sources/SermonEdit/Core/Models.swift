@@ -234,6 +234,45 @@ enum LoudnessTarget: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum AudioFileFormat: String, Codable, CaseIterable, Identifiable {
+    case mp3
+    case m4a
+    case wav
+
+    var id: String { rawValue }
+    var fileExtension: String { rawValue }
+    var label: String {
+        switch self {
+        case .mp3: return "MP3 — works with every podcast host"
+        case .m4a: return "M4A (AAC 192 kbps) — slightly better quality per MB"
+        case .wav: return "WAV (24-bit) — lossless, very large"
+        }
+    }
+}
+
+enum MP3Quality: String, Codable, CaseIterable, Identifiable {
+    case mono96
+    case mono128
+    case stereo192
+
+    var id: String { rawValue }
+    var bitrate: Int {
+        switch self {
+        case .mono96: return 96
+        case .mono128: return 128
+        case .stereo192: return 192
+        }
+    }
+    var mono: Bool { self != .stereo192 }
+    var label: String {
+        switch self {
+        case .mono96: return "Mono 96 kbps — smallest (~43 MB per hour)"
+        case .mono128: return "Mono 128 kbps — recommended for speech (~58 MB per hour)"
+        case .stereo192: return "Stereo 192 kbps — if there is music (~86 MB per hour)"
+        }
+    }
+}
+
 struct ExportSettings: Codable, Equatable {
     var format: ExportFormat = .hevc10
     var quality: ExportQuality = .high
@@ -241,6 +280,8 @@ struct ExportSettings: Codable, Equatable {
     var exportVideo = true
     var exportAudioOnly = false
     var audioOnlyLoudness: LoudnessTarget = .podcast
+    var audioOnlyFormat: AudioFileFormat = .mp3
+    var mp3Quality: MP3Quality = .mono128
 }
 
 // MARK: - Project
