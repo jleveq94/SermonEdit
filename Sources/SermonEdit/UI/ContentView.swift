@@ -41,6 +41,7 @@ struct ContentView: View {
         }
         .navigationTitle(model.sourceURL?.deletingPathExtension().lastPathComponent ?? "SermonEdit")
         .sheet(isPresented: $showExport) { ExportSheet() }
+        .sheet(isPresented: $model.showColorMatch) { ColorMatchWizard() }
         .alert("SermonEdit",
                isPresented: Binding(get: { model.alertMessage != nil }, set: { if !$0 { model.alertMessage = nil } })) {
             Button("OK") { model.alertMessage = nil }
@@ -52,8 +53,15 @@ struct ContentView: View {
     private var editor: some View {
         HSplitView {
             VStack(spacing: 0) {
-                ViewerArea()
-                    .frame(minHeight: 300)
+                HStack(spacing: 0) {
+                    ViewerArea()
+                    if model.showScopes {
+                        ScopesPanel()
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .frame(minHeight: 300)
+                .animation(.easeOut(duration: 0.2), value: model.showScopes)
                 TransportBar()
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 VStack(spacing: 0) {
@@ -266,6 +274,10 @@ struct TransportBar: View {
                            help: model.skipRemovedParts ? "Skipping removed parts while playing (click to play everything)"
                                                         : "Playing everything (click to skip removed parts)") {
                     model.skipRemovedParts.toggle()
+                }
+                IconButton(icon: "waveform.path.ecg.rectangle", size: 13, isActive: model.showScopes,
+                           help: model.showScopes ? "Hide scopes" : "Show scopes (vectorscope and waveform)") {
+                    model.showScopes.toggle()
                 }
                 CompareButton()
                 LevelMeterView(meter: model.audio.meter, thickness: 4)

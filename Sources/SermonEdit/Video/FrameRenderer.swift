@@ -106,6 +106,17 @@ final class FrameRenderer: @unchecked Sendable {
 
     // MARK: Rendering
 
+    /// The current grade applied to a still image (no titles). Used by the
+    /// scopes and the Color Match wizard so they measure exactly what exports.
+    func gradedStill(_ source: CIImage, respectBypass: Bool = true) -> CIImage {
+        lock.lock()
+        let g = grade, c = cube, bypass = bypassGrade
+        lock.unlock()
+        if bypass && respectBypass { return source }
+        return Self.applyGrade(g, cube: c, to: source)
+    }
+
+
     func render(source: CVPixelBuffer, into output: CVPixelBuffer, sourceTime: Double) {
         lock.lock()
         let g = grade, c = cube, bypass = bypassGrade, ts = titles

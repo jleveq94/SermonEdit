@@ -116,7 +116,7 @@ struct PictureInspector: View {
                     .disabled(!(wbChanged || lightChanged || colorChanged || wheelsChanged || detailChanged))
             }
 
-            InspectorSection("White Balance", icon: "person.crop.circle", isModified: wbChanged, onReset: {
+            InspectorSection("Skin & White Balance", icon: "person.crop.circle", isModified: wbChanged, onReset: {
                 model.resetWhiteBalance()
             }) {
                 WhiteBalanceControls()
@@ -415,6 +415,37 @@ struct WhiteBalanceControls: View {
         let wb = model.project.grade.whiteBalance
         let picking = model.colorPick
         VStack(alignment: .leading, spacing: 10) {
+            Button {
+                model.showColorMatch = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.crop.rectangle.badge.plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Color Match Wizard")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(model.lastColorProfile.map { "Match to “\($0.name)” — same skin tones every week" }
+                             ?? "Step-by-step skin tone match, saved for every week")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textFaint)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.accent.opacity(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.accent.opacity(0.45), lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 9))
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.hasVideo)
+
+            Text("OR PICK DIRECTLY")
+                .font(.system(size: 9, weight: .semibold)).tracking(0.8)
+                .foregroundStyle(Theme.textFaint)
             HStack(spacing: 8) {
                 ToolButton(picking == .skin ? "Click a Face…" : "Pick Skin Tone", icon: "eyedropper.halffull",
                            tint: Theme.accent, prominent: true) {

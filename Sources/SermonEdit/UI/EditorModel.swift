@@ -33,6 +33,11 @@ final class EditorModel: ObservableObject {
     /// Where the last eyedropper sample was taken (0...1, top-left origin), for a brief marker.
     @Published var lastPickPoint: CGPoint?
     @Published private(set) var presetNames: [String] = []
+    @Published var colorProfiles: [ColorMatchProfile] = []
+    @Published var showColorMatch = false
+    @Published var showScopes = UserDefaults.standard.bool(forKey: "showScopes") {
+        didSet { UserDefaults.standard.set(showScopes, forKey: "showScopes") }
+    }
 
     let player = AVPlayer()
     let renderer = FrameRenderer()
@@ -47,6 +52,8 @@ final class EditorModel: ObservableObject {
     private var exportCancel: CancelFlag?
     private var lastDriftCheck = Date.distantPast
     private var audioTask: Task<Void, Never>?
+    /// Last full-size source frame read for the scopes / wizard.
+    var stillCache: (time: Double, image: CIImage)?
 
     var duration: Double { info?.duration ?? 0 }
     var hasVideo: Bool { info != nil }
@@ -58,6 +65,7 @@ final class EditorModel: ObservableObject {
     init() {
         player.isMuted = false
         player.automaticallyWaitsToMinimizeStalling = false
+        loadColorProfiles()
         refreshPresetNames()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -78,6 +86,7 @@ final class EditorModel: ObservableObject {
         audioReady = false
         audioStatus = nil
         thumbnails = []
+        stillCache = nil
         pendingCutStart = nil
 
         do {
@@ -393,28 +402,13 @@ final class EditorModel: ObservableObject {
 
     /// `point` is in 0...1 picture coordinates with the origin at the top-left.
     func pickColor(at point: CGPoint) async {
-        guard let target = colorPick, let info else { return }
+        guard let target = colorPick, hasVideo else { return }
         colorPick = nil
         lastPickPoint = point
-        let gen = AVAssetImageGenerator(asset: info.asset)
-        gen.appliesPreferredTrackTransform = true
-        gen.requestedTimeToleranceBefore = .zero
-        gen.requestedTimeToleranceAfter = .zero
         do {
-            let result = try await gen.image(at: CMTime(seconds: currentTime, preferredTimescale: 600))
-            let img = CIImage(cgImage: result.image)
-            let e = img.extent
-            // A small patch (about 2% of the picture height) evens out grain and pores.
-            let side = max(4, e.height * 0.022)
-            let cx = e.minX + point.x * e.width
-            let cy = e.maxY - point.y * e.height          // Core Image's origin is bottom-left
-            let patch = CGRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side).intersection(e)
-            guard !patch.isEmpty else { return }
-            let avg = img.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: patch)])
-            var px = [Float](repeating: 0, count: 4)
-            FrameRenderer.context.render(avg, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                                         format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.linearSRGB))
-            switch WhiteBalanceMath.balance(for: (Double(px[0]), Double(px[1]), Double(px[2])), target: target) {
+            let img = try await sourceStill(at: currentTime)
+            guard let px = measureLinear(img, at: point) else { return }
+            switch WhiteBalanceMath.balance(for: px, target: target) {
             case .success(let wb):
                 project.grade.whiteBalance = wb
             case .failure(.tooDark):
@@ -644,7 +638,7 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Storage locations
 
-    private static func appDirectory(_ base: FileManager.SearchPathDirectory, _ sub: String) -> URL {
+    static func appDirectory(_ base: FileManager.SearchPathDirectory, _ sub: String) -> URL {
         let root = FileManager.default.urls(for: base, in: .userDomainMask)[0]
             .appendingPathComponent("SermonEdit", isDirectory: true)
             .appendingPathComponent(sub, isDirectory: true)

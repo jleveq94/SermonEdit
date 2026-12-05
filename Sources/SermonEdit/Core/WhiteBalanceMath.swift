@@ -33,32 +33,57 @@ enum WhiteBalanceMath {
 
     /// `sample` is linear-light RGB (Rec.709 primaries), as read from the source frame.
     static func balance(for sample: (Double, Double, Double), target: Target) -> Result<WhiteBalance, Failure> {
-        let p = [sample.0, sample.1, sample.2].map { max($0, 0) }
-        let pEnc = p.map(encode)
-        let yLinear = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
-        if yLinear < 0.006 || p.min()! < 0.0005 { return .failure(.tooDark) }
-        if pEnc.max()! > 0.985 { return .failure(.clipped) }
-
-        var t: [Double]
         switch target {
-        case .neutral:
-            t = [yLinear, yLinear, yLinear]
         case .skin:
-            let y = 0.2126 * pEnc[0] + 0.7152 * pEnc[1] + 0.0722 * pEnc[2]
-            let cb = (pEnc[2] - y) / 1.8556
-            let cr = (pEnc[0] - y) / 1.5748
+            return balance(for: sample, skinAngle: skinLineDegrees, skinChroma: skinChromaReference, pull: skinChromaPull)
+        case .neutral:
+            return solve(sample) { p in
+                let y = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+                return [y, y, y]
+            }
+        }
+    }
+
+    /// Moves the skin sample to a given hue angle and saturation (chroma / luma).
+    /// `pull` = how far the saturation moves toward `skinChroma` (1 = exactly).
+    /// Used with a saved Color Match profile so a speaker's skin comes out the
+    /// same every week.
+    static func balance(for sample: (Double, Double, Double), skinAngle: Double, skinChroma: Double,
+                        pull: Double) -> Result<WhiteBalance, Failure> {
+        solve(sample) { p in
+            let e = p.map(encode)
+            let y = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2]
+            let cb = (e[2] - y) / 1.8556
+            let cr = (e[0] - y) / 1.5748
             let measured = max((cb * cb + cr * cr).squareRoot() / y, 0.01)
-            let pulled = exp((1 - skinChromaPull) * log(measured) + skinChromaPull * log(skinChromaReference))
+            let pulled = exp((1 - pull) * log(measured) + pull * log(max(skinChroma, 0.01)))
             let ratio = min(max(pulled, skinChromaRange.lowerBound), skinChromaRange.upperBound)
             let chroma = ratio * y
-            let a = skinLineDegrees * .pi / 180
-            let tcb = chroma * cos(a), tcr = chroma * sin(a)
-            let r = y + 1.5748 * tcr
-            let b = y + 1.8556 * tcb
+            let a = skinAngle * .pi / 180
+            let r = y + 1.5748 * chroma * sin(a)
+            let b = y + 1.8556 * chroma * cos(a)
             let g = (y - 0.2126 * r - 0.0722 * b) / 0.7152
-            t = [r, g, b].map { decode(min(max($0, 0), 1)) }
+            return [r, g, b].map { decode(min(max($0, 0), 1)) }
         }
+    }
 
+    /// Hue angle and saturation (chroma / luma) of a linear colour, in the same
+    /// terms `balance(for:skinAngle:skinChroma:pull:)` targets.
+    static func skinStats(_ c: (Double, Double, Double)) -> (angle: Double, chroma: Double) {
+        let e = [c.0, c.1, c.2].map { encode(max($0, 0)) }
+        let y = max(0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2], 1e-4)
+        let cb = (e[2] - y) / 1.8556, cr = (e[0] - y) / 1.5748
+        return (vectorscopeAngle(c), (cb * cb + cr * cr).squareRoot() / y)
+    }
+
+    /// Shared checks + gain solve: `target` maps the (validated) linear sample to the colour it should become.
+    private static func solve(_ sample: (Double, Double, Double),
+                              target: ([Double]) -> [Double]) -> Result<WhiteBalance, Failure> {
+        let p = [sample.0, sample.1, sample.2].map { max($0, 0) }
+        let yLinear = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+        if yLinear < 0.006 || p.min()! < 0.0005 { return .failure(.tooDark) }
+        if p.map(encode).max()! > 0.985 { return .failure(.clipped) }
+        let t = target(p)
         var gains = (0..<3).map { t[$0] / p[$0] }
         // Keep overall brightness the same.
         let k = 0.2126 * gains[0] + 0.7152 * gains[1] + 0.0722 * gains[2]

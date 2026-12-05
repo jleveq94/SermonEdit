@@ -179,3 +179,51 @@ final class WhiteBalanceTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(VideoGrade.self, from: JSONEncoder().encode(h)), h)
     }
 }
+
+final class ColorMatchTests: XCTestCase {
+    func testProfileMatchHitsSavedSkinExactly() throws {
+        // A speaker's saved skin target, then a new week with a different, warmer light.
+        let target = (angle: 125.0, chroma: 0.22)
+        let skin = (WhiteBalanceMath.decode(0.70), WhiteBalanceMath.decode(0.53), WhiteBalanceMath.decode(0.45))
+        let newWeek = (skin.0 * 1.2, skin.1, skin.2 * 0.75)
+        let wb = try WhiteBalanceMath.balance(for: newWeek, skinAngle: target.angle, skinChroma: target.chroma, pull: 1).get()
+        let stats = WhiteBalanceMath.skinStats((newWeek.0 * wb.r, newWeek.1 * wb.g, newWeek.2 * wb.b))
+        XCTAssertEqual(stats.angle, target.angle, accuracy: 0.5)
+        XCTAssertEqual(stats.chroma, target.chroma, accuracy: 0.01)
+    }
+
+    func testSkinMeasureOfColorCheckerSkinIsOnSkinLine() {
+        let m = SkinMeasure(r: 194 / 255, g: 150 / 255, b: 130 / 255)
+        XCTAssertEqual(m.angle, WhiteBalanceMath.skinLineDegrees, accuracy: 3)
+        XCTAssertEqual(m.hueDescription, "On the skin-tone line")
+    }
+
+    func testScopeHistogramsOfFlatGrey() {
+        let w = 8, h = 4
+        let rgba = [UInt8]((0..<(w * h)).flatMap { _ in [UInt8(128), 128, 128, 255] })
+        let r = ScopeAnalyzer.histograms(rgba: rgba, width: w, height: h)
+        XCTAssertEqual(r.samples, w * h)
+        XCTAssertEqual(r.waveform.reduce(0, +), w * h)
+        // Grey has no colour: everything lands in the vectorscope's centre bin.
+        let vs = ScopeAnalyzer.vectorSize
+        XCTAssertEqual(r.vector[(vs / 2) * vs + vs / 2], w * h)
+        // All in one brightness row (about 50%).
+        let rows = Set(r.waveform.indices.filter { r.waveform[$0] > 0 }.map { $0 / ScopeAnalyzer.waveformSize.width })
+        XCTAssertEqual(rows.count, 1)
+    }
+
+    func testPatchAverage() {
+        let w = 4, h = 4
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        for i in 0..<(w * h) { rgba[i * 4] = i < 8 ? 255 : 0; rgba[i * 4 + 3] = 255 }   // top half red
+        let top = ScopeAnalyzer.average(rgba: rgba, width: w, height: h, rect: CGRect(x: 0, y: 0, width: 4, height: 2))!
+        XCTAssertEqual(top.luma, 0.2126, accuracy: 1e-6)
+        let bottom = ScopeAnalyzer.average(rgba: rgba, width: w, height: h, rect: CGRect(x: 0, y: 2, width: 4, height: 2))!
+        XCTAssertEqual(bottom.luma, 0, accuracy: 1e-6)
+    }
+
+    func testProfileRoundTrip() throws {
+        let p = ColorMatchProfile(name: "Pastor", skinAngle: 123, skinChroma: 0.2, faceLuma: 0.62, faceCb: -0.05, faceCr: 0.07, look: VideoGrade())
+        XCTAssertEqual(try JSONDecoder().decode(ColorMatchProfile.self, from: JSONEncoder().encode(p)), p)
+    }
+}

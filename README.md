@@ -9,6 +9,8 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 **Picture**
 - Light: Exposure, Brightness (midtones), Contrast, Highlights, Shadows, Black level, plus an **Auto Light** button
 - **White balance in one click:** press *Pick Skin Tone* and click the speaker's face (or *Pick White* and click a white shirt or wall). The correction is done in linear light like a camera's white balance, and puts skin on the broadcast "skin tone line" so it looks true to life
+- **Color Match wizard** for consistent skin tones every week: choose a profile → pick a frame → click the face → fine-tune with scopes → save. The first week creates a profile (the speaker's exact skin hue, saturation and face brightness, plus your look); every week after, the new recording is matched to it automatically
+- **Scopes:** vectorscope with the skin-tone line and a brightness waveform, measured from the graded picture exactly as it will export (toggle with the scope button next to Compare)
 - Color: Temperature, Tint, Saturation, Vibrance
 - Color wheels for Shadows, Midtones and Highlights
 - Noise reduction and sharpening
