@@ -79,6 +79,7 @@ enum KeyboardShortcuts {
         case 123: shift ? model.step(seconds: -1) : model.stepFrames(-1); return true   // ←
         case 124: shift ? model.step(seconds: 1) : model.stepFrames(1); return true     // →
         case 49: model.togglePlay(); return true                                        // space
+        case 53 where model.colorPick != nil: model.cancelColorPick(); return true      // esc
         default: break
         }
         switch event.charactersIgnoringModifiers?.lowercased() {

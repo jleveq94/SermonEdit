@@ -26,7 +26,20 @@ struct WheelValue: Codable, Equatable {
     var isNeutral: Bool { abs(x) < 0.0005 && abs(y) < 0.0005 && abs(master) < 0.0005 }
 }
 
+/// Camera-style white balance: per-channel gains applied in linear light,
+/// right after exposure. Set by the skin-tone / white eyedroppers.
+struct WhiteBalance: Codable, Equatable {
+    var r: Double = 1
+    var g: Double = 1
+    var b: Double = 1
+
+    var isNeutral: Bool { abs(r - 1) < 0.0005 && abs(g - 1) < 0.0005 && abs(b - 1) < 0.0005 }
+}
+
 struct VideoGrade: Codable, Equatable {
+    // White balance (eyedropper)
+    var whiteBalance = WhiteBalance()
+
     // Light
     var exposure: Double = 0      // stops, -2 ... 2
     var brightness: Double = 0    // midtones, -1 ... 1
@@ -53,6 +66,36 @@ struct VideoGrade: Codable, Equatable {
     // Creative LUT
     var lutPath: String?
     var lutIntensity: Double = 1  // 0 ... 1
+}
+
+extension VideoGrade {
+    /// Tolerant decoding: settings missing from older projects / saved Looks
+    /// fall back to their defaults instead of failing to load.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func d<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        whiteBalance = d(.whiteBalance, whiteBalance)
+        exposure = d(.exposure, exposure)
+        brightness = d(.brightness, brightness)
+        contrast = d(.contrast, contrast)
+        highlights = d(.highlights, highlights)
+        shadows = d(.shadows, shadows)
+        blacks = d(.blacks, blacks)
+        temperature = d(.temperature, temperature)
+        tint = d(.tint, tint)
+        saturation = d(.saturation, saturation)
+        vibrance = d(.vibrance, vibrance)
+        lift = d(.lift, lift)
+        gamma = d(.gamma, gamma)
+        gain = d(.gain, gain)
+        denoise = d(.denoise, denoise)
+        sharpen = d(.sharpen, sharpen)
+        lutPath = d(.lutPath, lutPath)
+        lutIntensity = d(.lutIntensity, lutIntensity)
+    }
 }
 
 // MARK: - Titles

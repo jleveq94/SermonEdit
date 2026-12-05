@@ -120,3 +120,62 @@ final class LoudnessTests: XCTestCase {
         XCTAssertNil(meter.integratedLoudness)
     }
 }
+
+final class WhiteBalanceTests: XCTestCase {
+    private func linear(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+        (WhiteBalanceMath.decode(r / 255), WhiteBalanceMath.decode(g / 255), WhiteBalanceMath.decode(b / 255))
+    }
+
+    private func apply(_ wb: WhiteBalance, _ c: (Double, Double, Double)) -> (Double, Double, Double) {
+        (c.0 * wb.r, c.1 * wb.g, c.2 * wb.b)
+    }
+
+    func testNeutralPickMakesSampleGrey() throws {
+        let sample = (0.30, 0.25, 0.18)                       // warm-tinted grey
+        let wb = try WhiteBalanceMath.balance(for: sample, target: .neutral).get()
+        let out = apply(wb, sample)
+        XCTAssertEqual(out.0, out.1, accuracy: 1e-9)
+        XCTAssertEqual(out.1, out.2, accuracy: 1e-9)
+    }
+
+    func testSkinPickLandsOnSkinLine() throws {
+        // ColorChecker "light skin" under a greenish, cool light.
+        let skin = linear(194, 150, 130)
+        let cast = (skin.0 * 0.85, skin.1 * 1.1, skin.2 * 1.15)
+        let wb = try WhiteBalanceMath.balance(for: cast, target: .skin).get()
+        XCTAssertEqual(WhiteBalanceMath.vectorscopeAngle(apply(wb, cast)), WhiteBalanceMath.skinLineDegrees, accuracy: 0.5)
+        // Should mostly undo the cast: red up, green and blue down.
+        XCTAssertGreaterThan(wb.r, wb.g)
+        XCTAssertGreaterThan(wb.r, wb.b)
+    }
+
+    func testSkinPickOnNaturalSkinChangesLittle() throws {
+        for s in [linear(194, 150, 130), linear(115, 82, 68)] {   // ColorChecker light & dark skin
+            let wb = try WhiteBalanceMath.balance(for: s, target: .skin).get()
+            for g in [wb.r, wb.g, wb.b] { XCTAssertEqual(g, 1, accuracy: 0.12) }
+        }
+    }
+
+    func testWarmCastIsCooled() throws {
+        let skin = linear(115, 82, 68)
+        let tungsten = (skin.0 * 1.3, skin.1, skin.2 * 0.65)
+        let wb = try WhiteBalanceMath.balance(for: tungsten, target: .skin).get()
+        XCTAssertGreaterThan(wb.b, wb.r)
+    }
+
+    func testRejectsDarkAndClipped() {
+        XCTAssertEqual(WhiteBalanceMath.balance(for: (0.001, 0.001, 0.001), target: .skin), .failure(.tooDark))
+        XCTAssertEqual(WhiteBalanceMath.balance(for: (1.0, 0.99, 0.98), target: .neutral), .failure(.clipped))
+    }
+
+    func testOldProjectsStillDecode() throws {
+        let json = #"{"exposure":0.5,"brightness":0,"contrast":0,"highlights":0,"shadows":0,"blacks":0,"temperature":10,"tint":0,"saturation":1,"vibrance":0,"lift":{"x":0,"y":0,"master":0},"gamma":{"x":0,"y":0,"master":0},"gain":{"x":0,"y":0,"master":0},"denoise":0,"sharpen":0,"lutIntensity":1}"#
+        let g = try JSONDecoder().decode(VideoGrade.self, from: Data(json.utf8))
+        XCTAssertEqual(g.exposure, 0.5)
+        XCTAssertEqual(g.temperature, 10)
+        XCTAssertTrue(g.whiteBalance.isNeutral)
+        // And round-trips with the new field.
+        var h = g; h.whiteBalance = WhiteBalance(r: 1.1, g: 0.95, b: 1.2)
+        XCTAssertEqual(try JSONDecoder().decode(VideoGrade.self, from: JSONEncoder().encode(h)), h)
+    }
+}

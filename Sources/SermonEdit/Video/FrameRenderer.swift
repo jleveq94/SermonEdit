@@ -66,7 +66,7 @@ final class FrameRenderer: @unchecked Sendable {
         }
 
         var cubeKey = newGrade
-        cubeKey.exposure = 0; cubeKey.highlights = 0; cubeKey.shadows = 0
+        cubeKey.whiteBalance = WhiteBalance(); cubeKey.exposure = 0; cubeKey.highlights = 0; cubeKey.shadows = 0
         cubeKey.temperature = 0; cubeKey.saturation = 1; cubeKey.vibrance = 0
         cubeKey.denoise = 0; cubeKey.sharpen = 0
 
@@ -155,6 +155,18 @@ final class FrameRenderer: @unchecked Sendable {
         }
         if abs(g.exposure) > 0.001 {
             img = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: g.exposure])
+        }
+        if !g.whiteBalance.isNeutral {
+            // Working space is linear light, so this is a true white balance
+            // (like a camera's), not a colour tint laid over the picture.
+            let wb = g.whiteBalance
+            img = img.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: wb.r, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: wb.g, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: wb.b, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            ])
         }
         if abs(g.temperature) > 0.5 {
             // Higher "neutral" temperature => the image is warmed.

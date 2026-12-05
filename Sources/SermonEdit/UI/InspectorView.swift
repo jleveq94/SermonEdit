@@ -105,6 +105,7 @@ struct PictureInspector: View {
         let colorChanged = grade.temperature != 0 || grade.tint != 0 || grade.saturation != 1 || grade.vibrance != 0
         let wheelsChanged = !grade.lift.isNeutral || !grade.gamma.isNeutral || !grade.gain.isNeutral
         let detailChanged = grade.denoise != 0 || grade.sharpen != 0
+        let wbChanged = !grade.whiteBalance.isNeutral
 
         VStack(alignment: .leading, spacing: 0) {
             InspectorActions {
@@ -112,7 +113,13 @@ struct PictureInspector: View {
                     .help("Sets exposure from the current frame (centre-weighted, where the speaker usually stands)")
                 Spacer()
                 ToolButton("Reset All", icon: "arrow.counterclockwise") { model.resetGrade() }
-                    .disabled(!(lightChanged || colorChanged || wheelsChanged || detailChanged))
+                    .disabled(!(wbChanged || lightChanged || colorChanged || wheelsChanged || detailChanged))
+            }
+
+            InspectorSection("White Balance", icon: "person.crop.circle", isModified: wbChanged, onReset: {
+                model.resetWhiteBalance()
+            }) {
+                WhiteBalanceControls()
             }
 
             InspectorSection("Light", icon: "sun.max", isModified: lightChanged, onReset: {
@@ -397,5 +404,59 @@ struct LookRow: View {
         .background(RoundedRectangle(cornerRadius: 9).fill(hovering ? Theme.raisedHover : Theme.raised.opacity(0.6)))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.hairline, lineWidth: 1))
         .onHover { hovering = $0 }
+    }
+}
+
+/// One-click white balance: the eyedroppers plus a plain-English readout.
+struct WhiteBalanceControls: View {
+    @EnvironmentObject var model: EditorModel
+
+    var body: some View {
+        let wb = model.project.grade.whiteBalance
+        let picking = model.colorPick
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ToolButton(picking == .skin ? "Click a Face…" : "Pick Skin Tone", icon: "eyedropper.halffull",
+                           tint: Theme.accent, prominent: true) {
+                    picking == .skin ? model.cancelColorPick() : model.beginColorPick(.skin)
+                }
+                .help("Click, then click the speaker's forehead or cheek. Sets the colour so skin looks natural.")
+                ToolButton(picking == .neutral ? "Click White…" : "Pick White", icon: "eyedropper") {
+                    picking == .neutral ? model.cancelColorPick() : model.beginColorPick(.neutral)
+                }
+                .help("Click, then click something that should be pure white or grey — a shirt, paper or wall.")
+                Spacer(minLength: 0)
+            }
+            .disabled(!model.hasVideo)
+
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(wb.isNeutral ? Theme.textFaint : Theme.trim)
+                    .frame(width: 6, height: 6)
+                Text(Self.describe(wb))
+                    .font(.system(size: 11))
+                    .foregroundStyle(wb.isNeutral ? Theme.textFaint : Theme.textDim)
+                Spacer()
+                if !wb.isNeutral {
+                    Button("Undo") { model.resetWhiteBalance() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            HelpText("Pause on a frame where the speaker faces the camera in their usual light, then pick. Use Temperature and Tint below to fine-tune to taste.")
+        }
+    }
+
+    /// Plain-English summary of what the correction is doing.
+    static func describe(_ wb: WhiteBalance) -> String {
+        guard !wb.isNeutral else { return "As recorded — no correction" }
+        var parts: [String] = []
+        let warm = log2(wb.r / wb.b)          // > 0: picture made warmer
+        let mag = log2(((wb.r + wb.b) / 2) / wb.g)   // > 0: picture made more magenta
+        func strength(_ v: Double) -> String { abs(v) > 0.45 ? "much " : (abs(v) > 0.15 ? "" : "slightly ") }
+        if abs(warm) > 0.03 { parts.append(strength(warm) + (warm > 0 ? "warmer" : "cooler")) }
+        if abs(mag) > 0.03 { parts.append(strength(mag) + (mag > 0 ? "less green" : "less magenta")) }
+        return parts.isEmpty ? "Balanced — tiny correction" : "Balanced — " + parts.joined(separator: ", ")
     }
 }

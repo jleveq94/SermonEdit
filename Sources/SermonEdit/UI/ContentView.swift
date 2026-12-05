@@ -82,6 +82,7 @@ struct ViewerArea: View {
         ZStack(alignment: .top) {
             Theme.window
             PlayerView(player: model.player)
+                .overlay { PickOverlay() }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairline, lineWidth: 1))
                 .padding(.horizontal, 16)
@@ -90,7 +91,9 @@ struct ViewerArea: View {
                 .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
 
             HStack(spacing: 8) {
-                if model.compareOriginal {
+                if let pick = model.colorPick {
+                    PickBanner(target: pick)
+                } else if model.compareOriginal {
                     Badge(text: "ORIGINAL", icon: "eye", color: Theme.accent, filled: true)
                 }
                 Spacer()
@@ -101,6 +104,90 @@ struct ViewerArea: View {
             .padding(.horizontal, 28)
             .padding(.top, 24)
         }
+    }
+}
+
+/// Instruction shown while the white-balance eyedropper is active.
+struct PickBanner: View {
+    @EnvironmentObject var model: EditorModel
+    let target: WhiteBalanceMath.Target
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "eyedropper.halffull").font(.system(size: 11, weight: .bold))
+            Text(target == .skin ? "Click the speaker's forehead or cheek" : "Click something white or grey")
+                .font(.system(size: 11.5, weight: .semibold))
+            Button("Cancel") { model.cancelColorPick() }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.18)))
+        }
+        .foregroundStyle(Color.black.opacity(0.85))
+        .padding(.leading, 11).padding(.trailing, 5).padding(.vertical, 5)
+        .background(Capsule().fill(Theme.accent))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+    }
+}
+
+/// Click target for the eyedropper, laid exactly over the visible picture.
+struct PickOverlay: View {
+    @EnvironmentObject var model: EditorModel
+    @State var hoverPoint: CGPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            let rect = pictureRect(in: geo.size)
+            ZStack(alignment: .topLeading) {
+                if model.colorPick != nil {
+                    Color.black.opacity(0.001)       // hit-testable but invisible
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let p): hoverPoint = p; NSCursor.crosshair.set()
+                            case .ended: hoverPoint = nil; NSCursor.arrow.set()
+                            }
+                        }
+                        .onTapGesture(coordinateSpace: .local) { loc in
+                            guard rect.contains(loc) else { return }
+                            let pt = CGPoint(x: (loc.x - rect.minX) / rect.width, y: (loc.y - rect.minY) / rect.height)
+                            NSCursor.arrow.set()
+                            Task { await model.pickColor(at: pt) }
+                        }
+                    if let h = hoverPoint, rect.contains(h) {
+                        // Shows the size of the area that will be measured.
+                        let side = max(8, rect.height * 0.022)
+                        RoundedRectangle(cornerRadius: 2)
+                            .stroke(Color.white, lineWidth: 1.5)
+                            .shadow(color: .black.opacity(0.8), radius: 1.5)
+                            .frame(width: side, height: side)
+                            .position(h)
+                            .allowsHitTesting(false)
+                    }
+                }
+                if let p = model.lastPickPoint {
+                    Circle()
+                        .stroke(Theme.accent, lineWidth: 2)
+                        .frame(width: 22, height: 22)
+                        .shadow(color: .black.opacity(0.7), radius: 2)
+                        .position(x: rect.minX + p.x * rect.width, y: rect.minY + p.y * rect.height)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .animation(.easeOut(duration: 0.25), value: model.lastPickPoint)
+    }
+
+    /// The aspect-fit rectangle the video occupies inside the player view.
+    private func pictureRect(in size: CGSize) -> CGRect {
+        guard let n = model.info?.naturalSize, n.width > 0, n.height > 0, size.width > 0, size.height > 0 else {
+            return CGRect(origin: .zero, size: size)
+        }
+        let scale = min(size.width / n.width, size.height / n.height)
+        let w = n.width * scale, h = n.height * scale
+        return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
     }
 }
 

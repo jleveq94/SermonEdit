@@ -8,6 +8,7 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 
 **Picture**
 - Light: Exposure, Brightness (midtones), Contrast, Highlights, Shadows, Black level, plus an **Auto Light** button
+- **White balance in one click:** press *Pick Skin Tone* and click the speaker's face (or *Pick White* and click a white shirt or wall). The correction is done in linear light like a camera's white balance, and puts skin on the broadcast "skin tone line" so it looks true to life
 - Color: Temperature, Tint, Saturation, Vibrance
 - Color wheels for Shadows, Midtones and Highlights
 - Noise reduction and sharpening
