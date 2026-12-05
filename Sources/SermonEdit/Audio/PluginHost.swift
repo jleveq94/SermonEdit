@@ -35,7 +35,8 @@ enum PluginHost {
         var list: [AvailablePlugin] = []
         for type in [kAudioUnitType_Effect, kAudioUnitType_MusicEffect] {
             let any = AudioComponentDescription(componentType: type, componentSubType: 0, componentManufacturer: 0, componentFlags: 0, componentFlagsMask: 0)
-            for c in AVAudioUnitComponentManager.shared().components(matching: any) {
+            for c in AVAudioUnitComponentManager.shared().components(matching: any)
+            where c.audioComponentDescription.componentManufacturer != CustomUnits.manufacturer {
                 list.append(AvailablePlugin(name: c.name, manufacturerName: c.manufacturerName, desc: c.audioComponentDescription))
             }
         }

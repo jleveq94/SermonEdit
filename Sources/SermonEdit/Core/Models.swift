@@ -171,8 +171,10 @@ struct AudioSettings: Codable, Equatable {
     var channelMode: ChannelMode = .stereo
 
     // Clean-up
+    /// Kept for older projects; `voiceIsolationAmount` alone now decides (0 = off).
     var voiceIsolation = false
-    var voiceIsolationAmount: Double = 0.6  // 0 ... 1
+    var voiceIsolationAmount: Double = 0    // 0 (off, original sound) ... 1 (fully isolated)
+    var deReverb: Double = 0                // 0 (off) ... 1 (strong room-echo removal)
     var lowCutEnabled = true
     var lowCutFrequency: Double = 80        // Hz
 
@@ -197,6 +199,37 @@ struct AudioSettings: Codable, Equatable {
     var plugins: [PluginSlot] = []
 
     static let natural = AudioSettings()
+}
+
+extension AudioSettings {
+    /// Tolerant decoding: settings missing from older projects / saved Looks
+    /// fall back to their defaults instead of failing to load.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func d<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        channelMode = d(.channelMode, channelMode)
+        voiceIsolation = d(.voiceIsolation, voiceIsolation)
+        voiceIsolationAmount = d(.voiceIsolationAmount, voiceIsolationAmount)
+        deReverb = d(.deReverb, deReverb)
+        lowCutEnabled = d(.lowCutEnabled, lowCutEnabled)
+        lowCutFrequency = d(.lowCutFrequency, lowCutFrequency)
+        warmth = d(.warmth, warmth)
+        mudCut = d(.mudCut, mudCut)
+        presence = d(.presence, presence)
+        air = d(.air, air)
+        levelerEnabled = d(.levelerEnabled, levelerEnabled)
+        levelerAmount = d(.levelerAmount, levelerAmount)
+        gateEnabled = d(.gateEnabled, gateEnabled)
+        gateAmount = d(.gateAmount, gateAmount)
+        previewGain = d(.previewGain, previewGain)
+        plugins = d(.plugins, plugins)
+        // Older versions had an on/off switch plus an amount: off now means 0.
+        if !c.contains(.deReverb) && !voiceIsolation { voiceIsolationAmount = 0 }
+        voiceIsolation = voiceIsolationAmount > 0
+    }
 }
 
 struct AudioPreset: Identifiable, Equatable {

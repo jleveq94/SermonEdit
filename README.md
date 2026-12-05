@@ -19,7 +19,7 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 
 **Audio (built in, no plugins needed)**
 - Channel fix for when the soundboard feed is only on the left or right side
-- Rumble filter (low cut), Apple's AI **Voice Isolation**, and a noise gate
+- Rumble filter (low cut), **Voice Isolation** (Apple's AI, as a Less ↔ More blend with your original audio) and **De-Reverb** (removes lingering room echo), plus a noise gate
 - Tone controls (Warmth, Mud cut, Presence, Air) with presets
 - Leveler, so quiet and loud parts of the sermon even out
 - On export, the volume is set automatically to the YouTube standard (-14 LUFS) or the podcast standard (-16 LUFS), with a limiter so it never distorts

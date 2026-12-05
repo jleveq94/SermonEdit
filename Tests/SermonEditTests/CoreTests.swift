@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import SermonEdit
 
@@ -225,5 +226,89 @@ final class ColorMatchTests: XCTestCase {
     func testProfileRoundTrip() throws {
         let p = ColorMatchProfile(name: "Pastor", skinAngle: 123, skinChroma: 0.2, faceLuma: 0.62, faceCb: -0.05, faceCr: 0.07, look: VideoGrade())
         XCTAssertEqual(try JSONDecoder().decode(ColorMatchProfile.self, from: JSONEncoder().encode(p)), p)
+    }
+}
+
+final class AudioCleanupTests: XCTestCase {
+    func testOldProjectWithIsolationOffMigratesToZero() throws {
+        let json = #"{"channelMode":"stereo","voiceIsolation":false,"voiceIsolationAmount":0.6,"lowCutEnabled":true,"lowCutFrequency":80,"warmth":0,"mudCut":0,"presence":0,"air":0,"levelerEnabled":true,"levelerAmount":0.5,"gateEnabled":false,"gateAmount":0.3,"previewGain":0,"plugins":[]}"#
+        let s = try JSONDecoder().decode(AudioSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(s.voiceIsolationAmount, 0)
+        XCTAssertEqual(s.deReverb, 0)
+    }
+
+    func testOldProjectWithIsolationOnKeepsAmount() throws {
+        let json = #"{"voiceIsolation":true,"voiceIsolationAmount":0.7}"#
+        let s = try JSONDecoder().decode(AudioSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(s.voiceIsolationAmount, 0.7)
+    }
+
+    func testNewSettingsRoundTrip() throws {
+        var s = AudioSettings()
+        s.voiceIsolationAmount = 0.4
+        s.deReverb = 0.35
+        let back = try JSONDecoder().decode(AudioSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.voiceIsolationAmount, 0.4)
+        XCTAssertEqual(back.deReverb, 0.35)
+    }
+
+    private func run(_ k: DeReverbKernel, amount: Float, _ x: [Float]) throws -> [Float] {
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        k.setParameter(0, amount)
+        try k.prepare(format: fmt, maxFrames: 512)
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 512)!
+        var out: [Float] = []
+        var ts = AudioTimeStamp()
+        var start = 0
+        while start < x.count {
+            let n = min(512, x.count - start)
+            buf.frameLength = AVAudioFrameCount(n)
+            for i in 0..<n { buf.floatChannelData![0][i] = x[start + i] }
+            let list = UnsafeMutableAudioBufferListPointer(buf.mutableAudioBufferList)
+            k.process(input: list, output: list, frames: n, timestamp: &ts)
+            out += (0..<n).map { buf.floatChannelData![0][$0] }
+            start += n
+        }
+        k.deallocate()
+        return out
+    }
+
+    func testDeReverbOffIsExactPassThrough() throws {
+        var g = SystemRandomNumberGenerator()
+        let x = (0..<20_000).map { _ in Float.random(in: -0.5...0.5, using: &g) }
+        let k = DeReverbKernel()
+        XCTAssertEqual(try run(k, amount: 0, x), x)
+        XCTAssertEqual(k.latencySamples, 0)
+    }
+
+    func testDeReverbReducesTail() throws {
+        // Bursts of "speech" (noise) in a room with a 1.2 s reverb tail.
+        let sr = 48_000
+        var rng = SystemRandomNumberGenerator()
+        let len = sr * 3
+        let dry: [Float] = (0..<len).map { i in
+            let t = Double(i) / Double(sr)
+            return t.truncatingRemainder(dividingBy: 0.6) < 0.25 ? Float.random(in: -0.5...0.5, using: &rng) : 0
+        }
+        // Schroeder comb reverb with a 1.2 s decay (fast to generate).
+        var wet = dry
+        for d in [1557, 1617, 1491, 1422] {
+            let g = Float(pow(10, -3 * Double(d) / (1.2 * Double(sr))))
+            var y = [Float](repeating: 0, count: len)
+            for i in 0..<len { y[i] = dry[i] + (i >= d ? g * y[i - d] : 0) }
+            for i in 0..<len { wet[i] += 0.25 * (y[i] - dry[i]) }
+        }
+        func ratio(_ y: [Float], shift: Int) -> Double {
+            var speech = 0.0, gaps = 0.0, ns = 0, ng = 0
+            for i in sr..<(len - shift) {
+                let v = Double(y[i + shift]), t = Double(i) / Double(sr)
+                let ph = t.truncatingRemainder(dividingBy: 0.6)
+                if ph < 0.25 { speech += v * v; ns += 1 } else if ph > 0.32 && ph < 0.58 { gaps += v * v; ng += 1 }
+            }
+            return 10 * log10((speech / Double(ns)) / (gaps / Double(ng) + 1e-20))
+        }
+        let before = ratio(try run(DeReverbKernel(), amount: 0, wet), shift: 0)
+        let after = ratio(try run(DeReverbKernel(), amount: 1, wet), shift: DeReverbKernel.n)
+        XCTAssertGreaterThan(after - before, 4, "speech-to-tail ratio should improve by several dB")
     }
 }

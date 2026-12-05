@@ -25,12 +25,17 @@ final class BuiltInEffects {
         !AVAudioUnitComponentManager.shared().components(matching: soundIsolationDescription).isEmpty
     }
 
+    /// Voice isolation with a true "less ↔ more" blend (see VoiceIsolationKernel).
     let isolation: AVAudioUnitEffect?
+    /// Room-echo removal (see DeReverbKernel).
+    let deReverb: AVAudioUnitEffect
     let eq: AVAudioUnitEQ
     let leveler: AVAudioUnitEffect
 
     init() {
-        isolation = Self.isSoundIsolationAvailable ? AVAudioUnitEffect(audioComponentDescription: Self.soundIsolationDescription) : nil
+        _ = CustomUnits.register
+        isolation = Self.isSoundIsolationAvailable ? AVAudioUnitEffect(audioComponentDescription: CustomUnits.voiceIsolation) : nil
+        deReverb = AVAudioUnitEffect(audioComponentDescription: CustomUnits.deReverb)
         eq = AVAudioUnitEQ(numberOfBands: 5)
         leveler = AVAudioUnitEffect(audioComponentDescription: Self.dynamicsDescription)
     }
@@ -39,20 +44,16 @@ final class BuiltInEffects {
     var nodes: [AVAudioNode] {
         var list: [AVAudioNode] = []
         if let isolation { list.append(isolation) }
+        list.append(deReverb)
         list.append(eq)
         list.append(leveler)
         return list
     }
 
     func apply(_ s: AudioSettings) {
-        // Voice isolation (Apple's machine-learning voice clean-up)
-        if let isolation {
-            isolation.bypass = !s.voiceIsolation
-            if let params = isolation.auAudioUnit.parameterTree?.allParameters,
-               let mix = params.first(where: { $0.identifier.lowercased().contains("mix") || $0.displayName.lowercased().contains("mix") }) {
-                mix.value = mix.minValue + (mix.maxValue - mix.minValue) * AUValue(min(max(s.voiceIsolationAmount, 0), 1))
-            }
-        }
+        // Voice isolation and de-reverb: 0 = untouched original, 1 = strongest.
+        if let isolation { CustomUnits.setAmount(isolation, s.voiceIsolationAmount) }
+        CustomUnits.setAmount(deReverb, s.deReverb)
 
         // EQ
         let b = eq.bands

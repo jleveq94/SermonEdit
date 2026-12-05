@@ -50,7 +50,14 @@ struct AudioInspector: View {
             }
 
             InspectorSection("Clean Up", icon: "sparkles",
-                             isModified: audio.voiceIsolation || audio.gateEnabled || !audio.lowCutEnabled) {
+                             isModified: audio.voiceIsolationAmount > 0 || audio.deReverb > 0 || audio.gateEnabled || !audio.lowCutEnabled,
+                             onReset: {
+                                 model.project.audio.voiceIsolationAmount = 0
+                                 model.project.audio.deReverb = 0
+                                 model.project.audio.gateEnabled = false
+                                 model.project.audio.lowCutEnabled = true
+                                 model.project.audio.lowCutFrequency = 80
+                             }) {
                 SwitchRow(title: "Rumble Filter (Low Cut)", isOn: a.lowCutEnabled,
                           help: "Removes stage rumble, HVAC and handling noise")
                 if audio.lowCutEnabled {
@@ -58,16 +65,17 @@ struct AudioInspector: View {
                                  format: { String(format: "%.0f Hz", $0) },
                                  help: "80–100 Hz is right for most voices")
                 }
-                SwitchRow(title: "Voice Isolation (AI)", isOn: a.voiceIsolation,
-                          help: "Apple's machine-learning noise and echo removal")
-                    .disabled(!BuiltInEffects.isSoundIsolationAvailable)
-                if !BuiltInEffects.isSoundIsolationAvailable {
-                    HelpText("Voice isolation needs a newer version of macOS.")
-                } else if audio.voiceIsolation {
-                    AdjustSlider(title: "Amount", value: a.voiceIsolationAmount, range: 0...1, defaultValue: 0.6,
-                                 format: { String(format: "%.0f%%", $0 * 100) },
-                                 help: "Removes room echo, fans and crowd noise. Use less for a natural sound.")
+
+                if BuiltInEffects.isSoundIsolationAvailable {
+                    LessMoreSlider(title: "Voice Isolation", value: a.voiceIsolationAmount,
+                                   help: "AI removal of background noise, fans, music and crowd sound. Left = your original audio, right = only the voice.")
+                } else {
+                    HelpText("Voice isolation needs macOS 13 or newer.")
                 }
+                LessMoreSlider(title: "De-Reverb", value: a.deReverb,
+                               help: "Turns down the room echo that lingers after each word, so the voice sounds closer and clearer.")
+                HelpText("Start around 30–50% on each and listen. Too much can sound thin or watery.")
+
                 SwitchRow(title: "Noise Gate", isOn: a.gateEnabled, help: "Quiets the background between phrases")
                 if audio.gateEnabled {
                     AdjustSlider(title: "Strength", value: a.gateAmount, range: 0...1, defaultValue: 0.3,
@@ -138,6 +146,28 @@ struct AudioInspector: View {
             }
         }
         .sheet(isPresented: $showPluginPicker) { PluginPicker() }
+    }
+}
+
+/// 0…1 slider shown as Off / percent with "Less" and "More" captions.
+struct LessMoreSlider: View {
+    let title: String
+    @Binding var value: Double
+    var help: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            AdjustSlider(title: title, value: $value, range: 0...1, defaultValue: 0,
+                         format: { $0 < 0.005 ? "Off" : String(format: "%.0f%%", $0 * 100) },
+                         help: help)
+            HStack {
+                Text("Less")
+                Spacer()
+                Text("More")
+            }
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(Theme.textFaint)
+        }
     }
 }
 
