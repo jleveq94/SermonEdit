@@ -50,10 +50,12 @@ struct AudioInspector: View {
             }
 
             InspectorSection("Clean Up", icon: "sparkles",
-                             isModified: audio.voiceIsolationAmount > 0 || audio.deReverb > 0 || audio.gateEnabled || !audio.lowCutEnabled,
+                             isModified: audio.noiseReduction > 0 || audio.deReverb > 0 || audio.voiceIsolationAmount > 0
+                                 || audio.gateEnabled || !audio.lowCutEnabled,
                              onReset: {
-                                 model.project.audio.voiceIsolationAmount = 0
+                                 model.project.audio.noiseReduction = 0
                                  model.project.audio.deReverb = 0
+                                 model.project.audio.voiceIsolationAmount = 0
                                  model.project.audio.gateEnabled = false
                                  model.project.audio.lowCutEnabled = true
                                  model.project.audio.lowCutFrequency = 80
@@ -66,15 +68,16 @@ struct AudioInspector: View {
                                  help: "80–100 Hz is right for most voices")
                 }
 
-                if BuiltInEffects.isSoundIsolationAvailable {
-                    LessMoreSlider(title: "Voice Isolation", value: a.voiceIsolationAmount,
-                                   help: "AI removal of background noise, fans, music and crowd sound. Left = your original audio, right = only the voice.")
-                } else {
-                    HelpText("Voice isolation needs macOS 13 or newer.")
-                }
+                LessMoreSlider(title: "Noise Reduction", value: a.noiseReduction,
+                               help: "Turns down steady background noise (air conditioning, hiss, hum, fans) under and between the words. It finds the noise by itself.")
                 LessMoreSlider(title: "De-Reverb", value: a.deReverb,
                                help: "Turns down the room echo that lingers after each word, so the voice sounds closer and clearer.")
-                HelpText("Start around 30–50% on each and listen. Too much can sound thin or watery.")
+                HelpText("Try Noise Reduction around 40% and De-Reverb around 30%, then listen. Too much makes the voice thin. Noise Reduction needs a second or two of audio to learn the room.")
+
+                if BuiltInEffects.isSoundIsolationAvailable {
+                    LessMoreSlider(title: "AI Voice Isolation", value: a.voiceIsolationAmount,
+                                   help: "Apple's machine-learning voice isolation, for music, crowd or other voices behind the sermon. Strongest, but can sound processed: try Noise Reduction first.")
+                }
 
                 SwitchRow(title: "Noise Gate", isOn: a.gateEnabled, help: "Quiets the background between phrases")
                 if audio.gateEnabled {
@@ -114,22 +117,39 @@ struct AudioInspector: View {
                              format: { String(format: "%+.1f dB", $0) }, help: "Crispness. Too much makes ‘s’ sounds harsh.")
             }
 
-            InspectorSection("Dynamics", icon: "waveform.path", isModified: !audio.levelerEnabled || audio.levelerAmount != 0.5) {
+            InspectorSection("Dynamics", icon: "waveform.path",
+                             isModified: !audio.levelerEnabled || audio.levelerAmount != 0.5 || !audio.limiterEnabled
+                                 || audio.limiterGain != 0 || audio.limiterCeiling != -1,
+                             onReset: {
+                                 model.project.audio.levelerEnabled = true
+                                 model.project.audio.levelerAmount = 0.5
+                                 model.project.audio.limiterEnabled = true
+                                 model.project.audio.limiterGain = 0
+                                 model.project.audio.limiterCeiling = -1
+                             }) {
                 SwitchRow(title: "Leveler", isOn: a.levelerEnabled, help: "Evens out loud and soft passages")
                 if audio.levelerEnabled {
                     AdjustSlider(title: "Amount", value: a.levelerAmount, range: 0...1, defaultValue: 0.5,
                                  format: { String(format: "%.0f%%", $0 * 100) },
                                  help: "Higher = more even, but less natural")
                 }
+
+                SubHeader(title: "Limiter", detail: "Final output · last in the chain")
+                SwitchRow(title: "Limiter", isOn: a.limiterEnabled,
+                          help: "Sets the final level and stops any peak going over the ceiling. It runs after the plugins.")
+                AdjustSlider(title: "Output Gain", value: a.limiterGain, range: -12...18, defaultValue: 0,
+                             format: { String(format: "%+.1f dB", $0) },
+                             help: "Raises or lowers the whole sermon. Use the guide below to set it.")
+                if audio.limiterEnabled {
+                    AdjustSlider(title: "Ceiling", value: a.limiterCeiling, range: -3...(-0.5), defaultValue: -1,
+                                 format: { String(format: "%.1f dBTP", $0) },
+                                 help: "The highest any peak may reach. −1 dB is the YouTube and podcast standard.")
+                }
+                LoudnessGuide()
+
                 AdjustSlider(title: "Listening Volume", value: a.previewGain, range: -12...12,
                              format: { String(format: "%+.1f dB", $0) },
-                             help: "Only affects what you hear while editing (unless loudness is Off when exporting)")
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.trim)
-                    Text("Export sets loudness to −14 LUFS with a limiter")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Theme.textDim)
-                }
+                             help: "Only changes how loud it plays on your speakers while editing. It does not change the export or the meters.")
             }
 
             InspectorSection("Plugins", icon: "puzzlepiece.extension", isModified: !audio.plugins.isEmpty) {

@@ -19,10 +19,11 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 
 **Audio (built in, no plugins needed)**
 - Channel fix for when the soundboard feed is only on the left or right side
-- Rumble filter (low cut), **Voice Isolation** (Apple's AI, as a Less ↔ More blend with your original audio) and **De-Reverb** (removes lingering room echo), plus a noise gate
+- Rumble filter (low cut), **Noise Reduction** (finds and turns down steady background noise like HVAC, hiss and hum by itself) and **De-Reverb** (turns down lingering room echo), plus Apple's **AI Voice Isolation** for music or crowd noise, and a noise gate
 - Tone controls (Warmth, Mud cut, Presence, Air) with presets
 - Leveler, so quiet and loud parts of the sermon even out
-- On export, the volume is set automatically to the YouTube standard (-14 LUFS) or the podcast standard (-16 LUFS), with a limiter so it never distorts
+- **Limiter** at the very end of the chain (after plugins): Output Gain and a true-peak Ceiling (−1 dBTP), with a live **loudness guide** that shows the level against the YouTube (−14 LUFS) or podcast (−16 LUFS) target, says how much to raise or lower the gain, and can set it for you
+- On export, the level is checked again and fine-tuned to the target you choose, or kept exactly as set in the Limiter
 
 **Waves and other plugins**
 - Add any installed Audio Unit plugin (Waves, FabFilter, iZotope and others). They run after the built-in tools.
@@ -123,7 +124,7 @@ Sources/SermonEdit/
   Core/     Models, cut/trim math, color math, .cube LUT reader, loudness meter (EBU R128)
   Video/    GPU frame renderer (Core Image, 16-bit float) and custom 10-bit compositor
   Audio/    Built-in effects, real-time preview engine, Audio Unit (Waves) hosting, offline renderer
-  Export/   Two-pass audio (process → measure loudness → limit), AVAssetWriter video export, MP3 encoder
+  Export/   Two-pass audio (process + limit → measure loudness → fine-tune), AVAssetWriter video export, MP3 encoder
   ../CLame/ LAME MP3 encoder (C source, built with the app)
   UI/       SwiftUI interface
 Tests/      Unit tests for the math (run with `swift test`)

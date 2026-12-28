@@ -27,33 +27,48 @@ final class BuiltInEffects {
 
     /// Voice isolation with a true "less ↔ more" blend (see VoiceIsolationKernel).
     let isolation: AVAudioUnitEffect?
-    /// Room-echo removal (see DeReverbKernel).
-    let deReverb: AVAudioUnitEffect
+    /// Noise reduction + room-echo removal (see SpeechCleanupKernel).
+    let cleanup: AVAudioUnitEffect
     let eq: AVAudioUnitEQ
     let leveler: AVAudioUnitEffect
+    /// Final-output limiter (see LimiterKernel). Not part of `nodes`: it goes
+    /// after any plugins, at the very end of the chain.
+    let limiter: AVAudioUnitEffect
 
     init() {
         _ = CustomUnits.register
         isolation = Self.isSoundIsolationAvailable ? AVAudioUnitEffect(audioComponentDescription: CustomUnits.voiceIsolation) : nil
-        deReverb = AVAudioUnitEffect(audioComponentDescription: CustomUnits.deReverb)
+        cleanup = AVAudioUnitEffect(audioComponentDescription: CustomUnits.speechCleanup)
         eq = AVAudioUnitEQ(numberOfBands: 5)
         leveler = AVAudioUnitEffect(audioComponentDescription: Self.dynamicsDescription)
+        limiter = AVAudioUnitEffect(audioComponentDescription: CustomUnits.limiter)
     }
 
-    /// Nodes in processing order.
+    /// The limiter's processing core, for its gain-reduction meter.
+    var limiterKernel: LimiterKernel? {
+        (limiter.auAudioUnit as? KernelAudioUnit)?.kernel as? LimiterKernel
+    }
+
+    /// Clean-up, tone and leveler, in processing order (plugins and `limiter` follow).
     var nodes: [AVAudioNode] {
         var list: [AVAudioNode] = []
         if let isolation { list.append(isolation) }
-        list.append(deReverb)
+        list.append(cleanup)
         list.append(eq)
         list.append(leveler)
         return list
     }
 
     func apply(_ s: AudioSettings) {
-        // Voice isolation and de-reverb: 0 = untouched original, 1 = strongest.
+        // Clean-up: 0 = untouched original, 1 = strongest.
         if let isolation { CustomUnits.setAmount(isolation, s.voiceIsolationAmount) }
-        CustomUnits.setAmount(deReverb, s.deReverb)
+        CustomUnits.setParameter(cleanup, 0, min(max(s.noiseReduction, 0), 1))
+        CustomUnits.setParameter(cleanup, 1, min(max(s.deReverb, 0), 1))
+
+        // Final limiter
+        CustomUnits.setParameter(limiter, 0, min(max(s.limiterGain, -12), 24))
+        CustomUnits.setParameter(limiter, 1, min(max(s.limiterCeiling, -6), 0))
+        CustomUnits.setParameter(limiter, 2, s.limiterEnabled ? 1 : 0)
 
         // EQ
         let b = eq.bands

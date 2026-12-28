@@ -252,9 +252,9 @@ final class AudioCleanupTests: XCTestCase {
         XCTAssertEqual(back.deReverb, 0.35)
     }
 
-    private func run(_ k: DeReverbKernel, amount: Float, _ x: [Float]) throws -> [Float] {
+    private func run(_ k: DSPKernel, _ params: [AUParameterAddress: Float], _ x: [Float]) throws -> [Float] {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-        k.setParameter(0, amount)
+        for (a, v) in params { k.setParameter(a, v) }
         try k.prepare(format: fmt, maxFrames: 512)
         let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 512)!
         var out: [Float] = []
@@ -273,12 +273,36 @@ final class AudioCleanupTests: XCTestCase {
         return out
     }
 
-    func testDeReverbOffIsExactPassThrough() throws {
+    private func power(_ y: [Float], _ r: Range<Int>) -> Double {
+        r.reduce(0.0) { $0 + Double(y[$1]) * Double(y[$1]) } / Double(r.count)
+    }
+
+    func testCleanupOffIsExactPassThrough() throws {
         var g = SystemRandomNumberGenerator()
         let x = (0..<20_000).map { _ in Float.random(in: -0.5...0.5, using: &g) }
-        let k = DeReverbKernel()
-        XCTAssertEqual(try run(k, amount: 0, x), x)
+        let k = SpeechCleanupKernel()
+        XCTAssertEqual(try run(k, [0: 0, 1: 0], x), x)
         XCTAssertEqual(k.latencySamples, 0)
+    }
+
+    func testNoiseReductionLowersSteadyNoiseButKeepsTone() throws {
+        // A steady 400 Hz "voice" for 1 s every 2 s, over constant hiss.
+        let sr = 48_000, len = sr * 8
+        var rng = SystemRandomNumberGenerator()
+        let x: [Float] = (0..<len).map { i in
+            let t = Double(i) / Double(sr)
+            let voice = t.truncatingRemainder(dividingBy: 2) < 1 ? 0.3 * sin(2 * .pi * 400 * t) : 0
+            return Float(voice) + Float.random(in: -0.02...0.02, using: &rng)
+        }
+        let y = try run(SpeechCleanupKernel(), [0: 0.6], x)
+        let d = SpeechCleanupKernel.n
+        // Pause 5.2–5.8 s (output is delayed by n samples).
+        let pauseIn = power(x, (sr * 52 / 10)..<(sr * 58 / 10))
+        let pauseOut = power(y, (sr * 52 / 10 + d)..<(sr * 58 / 10 + d))
+        XCTAssertLessThan(10 * log10(pauseOut / pauseIn), -8, "noise in the pauses should drop clearly")
+        let toneIn = power(x, (sr * 42 / 10)..<(sr * 48 / 10))
+        let toneOut = power(y, (sr * 42 / 10 + d)..<(sr * 48 / 10 + d))
+        XCTAssertGreaterThan(10 * log10(toneOut / toneIn), -1, "the voice itself should stay at its level")
     }
 
     func testDeReverbReducesTail() throws {
@@ -307,8 +331,49 @@ final class AudioCleanupTests: XCTestCase {
             }
             return 10 * log10((speech / Double(ns)) / (gaps / Double(ng) + 1e-20))
         }
-        let before = ratio(try run(DeReverbKernel(), amount: 0, wet), shift: 0)
-        let after = ratio(try run(DeReverbKernel(), amount: 1, wet), shift: DeReverbKernel.n)
+        let before = ratio(try run(SpeechCleanupKernel(), [1: 0], wet), shift: 0)
+        let after = ratio(try run(SpeechCleanupKernel(), [1: 1], wet), shift: SpeechCleanupKernel.n)
         XCTAssertGreaterThan(after - before, 4, "speech-to-tail ratio should improve by several dB")
+    }
+
+    func testLimiterNeverPassesCeiling() throws {
+        let sr = 48_000
+        var rng = SystemRandomNumberGenerator()
+        let x: [Float] = (0..<sr).map { i in
+            let t = Double(i) / Double(sr)
+            return Float(0.5 * sin(2 * .pi * 220 * t)) * Float.random(in: 0.2...1, using: &rng)
+        }
+        let k = LimiterKernel()
+        let y = try run(k, [0: 12, 1: -1, 2: 1], x)
+        let peak = y.map { abs($0) }.max() ?? 0
+        XCTAssertLessThanOrEqual(20 * log10(Double(peak)), -1.0, "no sample may pass the -1 dB ceiling")
+        XCTAssertGreaterThan(20 * log10(Double(peak)), -2.0, "loud parts should come up close to the ceiling")
+    }
+
+    func testLimiterBelowCeilingOnlyAppliesGain() throws {
+        let x: [Float] = (0..<9_600).map { Float(0.05 * sin(Double($0) * 0.05)) }
+        let k = LimiterKernel()
+        let y = try run(k, [0: 6, 1: -1, 2: 1], x)
+        let lat = k.latencySamples
+        let g = Float(pow(10, 6.0 / 20))
+        // After the gain glide (~20 ms), output = input × gain, delayed by the look-ahead.
+        for i in 4_800..<(x.count - lat) { XCTAssertEqual(y[i + lat], x[i] * g, accuracy: 1e-4) }
+    }
+
+    func testNewLimiterSettingsDefaultForOldProjects() throws {
+        let s = try JSONDecoder().decode(AudioSettings.self, from: Data(#"{"levelerEnabled":true}"#.utf8))
+        XCTAssertTrue(s.limiterEnabled)
+        XCTAssertEqual(s.limiterGain, 0)
+        XCTAssertEqual(s.limiterCeiling, -1)
+        XCTAssertEqual(s.noiseReduction, 0)
+        XCTAssertEqual(s.loudnessGuide, .web)
+    }
+
+    func testShortTermLoudnessOfSine() {
+        let sr = 48_000.0
+        let meter = LoudnessMeter(sampleRate: sr)
+        let x = (0..<Int(sr * 4)).map { Float(0.1 * sin(2 * .pi * 1000 * Double($0) / sr)) }
+        meter.process([x, x])
+        XCTAssertEqual(meter.shortTermLoudness ?? 0, meter.integratedLoudness ?? 1, accuracy: 0.2)
     }
 }

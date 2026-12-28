@@ -197,6 +197,12 @@ final class EditorModel: ObservableObject {
         }
         if project.audio != old.audio {
             audio.apply(project.audio)
+            // A change to the sound starts a fresh loudness measurement
+            // (listening volume and the guide's target don't change the sound).
+            var now = project.audio, before = old.audio
+            now.previewGain = 0; before.previewGain = 0
+            now.loudnessGuide = .web; before.loudnessGuide = .web
+            if now != before { audio.loudness.reset() }
             for slot in project.audio.plugins {
                 pluginUnits[slot.id]?.auAudioUnit.shouldBypassEffect = slot.bypassed
             }
@@ -266,6 +272,7 @@ final class EditorModel: ObservableObject {
             currentTime = target == .infinity ? project.trimStart : target
         }
         isPlaying = true
+        audio.loudness.reset()
         let start = currentTime
         player.seek(to: CMTime(seconds: start, preferredTimescale: 90_000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in

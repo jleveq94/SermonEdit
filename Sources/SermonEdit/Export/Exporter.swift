@@ -28,20 +28,20 @@ enum Exporter {
         }
         let settings = job.project.export
 
-        // 1. Audio: clean-up, tone, plugins, then measure loudness.
+        // 1. Audio: clean-up, tone, plugins, final limiter, then measure loudness.
         var processedForVideo: URL?
         var processedForAudioOnly: URL?
         if let audioURL = job.extractedAudioURL {
             let (pass1, loudness) = try processAudio(job: job, source: audioURL, timeMap: timeMap, tmp: tmp, cancel: cancel, report: report)
             if job.videoURL != nil {
                 processedForVideo = try finalizeLoudness(pass1, measured: loudness, target: settings.videoLoudness,
-                                                         manualGain: job.project.audio.previewGain,
+                                                         ceiling: job.project.audio.limiterCeiling,
                                                          out: tmp.appendingPathComponent("video-audio.caf"),
                                                          cancel: cancel, report: report)
             }
             if job.audioOnlyURL != nil {
                 processedForAudioOnly = try finalizeLoudness(pass1, measured: loudness, target: settings.audioOnlyLoudness,
-                                                             manualGain: job.project.audio.previewGain,
+                                                             ceiling: job.project.audio.limiterCeiling,
                                                              out: tmp.appendingPathComponent("audio-only.caf"),
                                                              cancel: cancel, report: report)
             }
@@ -74,7 +74,7 @@ enum Exporter {
 
         let builtIns = BuiltInEffects()
         builtIns.apply(job.project.audio)
-        let effects: [AVAudioNode] = builtIns.nodes + job.plugins
+        let effects: [AVAudioNode] = builtIns.nodes + job.plugins + [builtIns.limiter]
 
         let url = tmp.appendingPathComponent("pass1.caf")
         let meter = LoudnessMeter(sampleRate: sr)
@@ -92,25 +92,28 @@ enum Exporter {
         return (url, meter.integratedLoudness)
     }
 
-    private static func finalizeLoudness(_ pass1: URL, measured: Double?, target: LoudnessTarget, manualGain: Double,
+    /// Fine-tunes the level to a loudness target. With "As set in the Limiter"
+    /// the audio is kept exactly as the Limiter made it (what you heard).
+    private static func finalizeLoudness(_ pass1: URL, measured: Double?, target: LoudnessTarget, ceiling: Double,
                                          out: URL, cancel: CancelFlag, report: @escaping Report) throws -> URL {
-        var gainDB = manualGain
-        if let t = target.lufs {
-            gainDB = measured.map { t - $0 } ?? 0
-        }
-        gainDB = min(max(gainDB, -30), 24)
-        // Drive the limiter 1 dB harder, then pull back 1 dB => peaks land at about -1 dBFS.
-        let inGain = Float(pow(10, (gainDB + 1) / 20))
-        let outGain = Float(pow(10, -1.0 / 20))
+        guard let t = target.lufs else { return pass1 }
+        let gainDB = min(max(measured.map { t - $0 } ?? 0, -30), 24)
+        if abs(gainDB) < 0.05 { return pass1 }       // already on target
 
-        let provider = try FileProvider(url: pass1, gain: inGain)
+        // The same true-peak limiter, so peaks still stay under the ceiling.
+        _ = CustomUnits.register
+        let limiter = AVAudioUnitEffect(audioComponentDescription: CustomUnits.limiter)
+        CustomUnits.setParameter(limiter, 0, gainDB)
+        CustomUnits.setParameter(limiter, 1, min(max(ceiling, -6), 0))
+        CustomUnits.setParameter(limiter, 2, 1)
+
+        let provider = try FileProvider(url: pass1, gain: 1)
         let sr = try AVAudioFile(forReading: pass1).processingFormat.sampleRate
         do {
             let file = try AVAudioFile(forWriting: out, settings: floatFileSettings(sampleRate: sr),
                                        commonFormat: .pcmFormatFloat32, interleaved: false)
-            try OfflineAudioRenderer.render(provider: provider, effects: [BuiltInEffects.makeLimiter()], sampleRate: sr,
+            try OfflineAudioRenderer.render(provider: provider, effects: [limiter], sampleRate: sr,
                                             cancel: cancel, progress: { report("Setting loudness", $0) }) { buf in
-                buf.scale(by: outGain)
                 try file.write(from: buf)
             }
         }

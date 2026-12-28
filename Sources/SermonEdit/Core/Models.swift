@@ -174,6 +174,7 @@ struct AudioSettings: Codable, Equatable {
     /// Kept for older projects; `voiceIsolationAmount` alone now decides (0 = off).
     var voiceIsolation = false
     var voiceIsolationAmount: Double = 0    // 0 (off, original sound) ... 1 (fully isolated)
+    var noiseReduction: Double = 0          // 0 (off) ... 1 (strong background-noise removal)
     var deReverb: Double = 0                // 0 (off) ... 1 (strong room-echo removal)
     var lowCutEnabled = true
     var lowCutFrequency: Double = 80        // Hz
@@ -190,12 +191,18 @@ struct AudioSettings: Codable, Equatable {
     var gateEnabled = false
     var gateAmount: Double = 0.3           // 0 ... 1
 
-    /// Volume for listening while editing (dB). Export normally replaces this
-    /// with automatic loudness normalisation.
+    // Final limiter (last in the chain, after plugins)
+    var limiterEnabled = true
+    var limiterGain: Double = 0            // dB, -12 ... 24
+    var limiterCeiling: Double = -1        // dBTP, highest a peak may reach
+    /// Which loudness the guide in the Limiter aims for.
+    var loudnessGuide: LoudnessTarget = .web
+
+    /// Volume for listening while editing (dB). Never changes the export.
     var previewGain: Double = 0
 
     /// Third-party plugins, processed after the built-in clean-up and tone,
-    /// before final loudness + limiter.
+    /// before the final limiter.
     var plugins: [PluginSlot] = []
 
     static let natural = AudioSettings()
@@ -213,6 +220,7 @@ extension AudioSettings {
         channelMode = d(.channelMode, channelMode)
         voiceIsolation = d(.voiceIsolation, voiceIsolation)
         voiceIsolationAmount = d(.voiceIsolationAmount, voiceIsolationAmount)
+        noiseReduction = d(.noiseReduction, noiseReduction)
         deReverb = d(.deReverb, deReverb)
         lowCutEnabled = d(.lowCutEnabled, lowCutEnabled)
         lowCutFrequency = d(.lowCutFrequency, lowCutFrequency)
@@ -224,6 +232,11 @@ extension AudioSettings {
         levelerAmount = d(.levelerAmount, levelerAmount)
         gateEnabled = d(.gateEnabled, gateEnabled)
         gateAmount = d(.gateAmount, gateAmount)
+        limiterEnabled = d(.limiterEnabled, limiterEnabled)
+        limiterGain = d(.limiterGain, limiterGain)
+        limiterCeiling = d(.limiterCeiling, limiterCeiling)
+        loudnessGuide = d(.loudnessGuide, loudnessGuide)
+        if loudnessGuide.lufs == nil { loudnessGuide = .web }
         previewGain = d(.previewGain, previewGain)
         plugins = d(.plugins, plugins)
         // Older versions had an on/off switch plus an amount: off now means 0.
@@ -291,7 +304,7 @@ enum ExportQuality: String, Codable, CaseIterable, Identifiable {
 enum LoudnessTarget: String, Codable, CaseIterable, Identifiable {
     case web       // -14 LUFS (YouTube, Facebook, web)
     case podcast   // -16 LUFS (Apple Podcasts, Spotify)
-    case off
+    case off       // keep the level the Limiter gives (what you hear)
 
     var id: String { rawValue }
     var lufs: Double? {
@@ -305,7 +318,7 @@ enum LoudnessTarget: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .web: return "YouTube / Web (-14 LUFS)"
         case .podcast: return "Podcast (-16 LUFS)"
-        case .off: return "Off (use preview volume)"
+        case .off: return "As set in the Limiter (no change)"
         }
     }
 }

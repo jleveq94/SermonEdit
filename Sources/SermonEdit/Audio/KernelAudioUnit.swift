@@ -118,8 +118,12 @@ class KernelAudioUnit: AUAudioUnit {
 enum CustomUnits {
     static let manufacturer = fourCC("SrmE")
 
-    static let deReverb = AudioComponentDescription(
-        componentType: kAudioUnitType_Effect, componentSubType: fourCC("dvrb"),
+    static let speechCleanup = AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: fourCC("spcl"),
+        componentManufacturer: manufacturer, componentFlags: 0, componentFlagsMask: 0)
+
+    static let limiter = AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: fourCC("lmtr"),
         componentManufacturer: manufacturer, componentFlags: 0, componentFlagsMask: 0)
 
     static let voiceIsolation = AudioComponentDescription(
@@ -127,24 +131,40 @@ enum CustomUnits {
         componentManufacturer: manufacturer, componentFlags: 0, componentFlagsMask: 0)
 
     static let register: Void = {
-        AUAudioUnit.registerSubclass(DeReverbUnit.self, as: deReverb, name: "SermonEdit: De-Reverb", version: 1)
+        AUAudioUnit.registerSubclass(SpeechCleanupUnit.self, as: speechCleanup, name: "SermonEdit: Noise & Echo Clean-Up", version: 1)
+        AUAudioUnit.registerSubclass(LimiterUnit.self, as: limiter, name: "SermonEdit: Limiter", version: 1)
         AUAudioUnit.registerSubclass(VoiceIsolationUnit.self, as: voiceIsolation, name: "SermonEdit: Voice Isolation", version: 1)
     }()
 
-    /// Sets parameter 0 ("amount") on one of our units, whichever way it was instantiated.
+    /// Sets parameter 0 ("amount", 0…1) on one of our units.
     static func setAmount(_ node: AVAudioUnit, _ value: Double) {
-        let v = AUValue(min(max(value, 0), 1))
-        node.auAudioUnit.parameterTree?.parameter(withAddress: 0)?.value = v
-        AudioUnitSetParameter(node.audioUnit, 0, kAudioUnitScope_Global, 0, v, 0)
+        setParameter(node, 0, min(max(value, 0), 1))
+    }
+
+    /// Sets one parameter on one of our units, whichever way it was instantiated.
+    static func setParameter(_ node: AVAudioUnit, _ address: AUParameterAddress, _ value: Double) {
+        let v = AUValue(value)
+        node.auAudioUnit.parameterTree?.parameter(withAddress: address)?.value = v
+        AudioUnitSetParameter(node.audioUnit, AudioUnitParameterID(address), kAudioUnitScope_Global, 0, v, 0)
     }
 }
 
 // MARK: - Units
 
-final class DeReverbUnit: KernelAudioUnit {
-    override class func makeKernel() -> DSPKernel { DeReverbKernel() }
+final class SpeechCleanupUnit: KernelAudioUnit {
+    override class func makeKernel() -> DSPKernel { SpeechCleanupKernel() }
     override class var parameterSpecs: [ParamSpec] {
-        [ParamSpec(address: 0, identifier: "amount", name: "Amount", range: 0...1, defaultValue: 0)]
+        [ParamSpec(address: 0, identifier: "noise", name: "Noise Reduction", range: 0...1, defaultValue: 0),
+         ParamSpec(address: 1, identifier: "reverb", name: "De-Reverb", range: 0...1, defaultValue: 0)]
+    }
+}
+
+final class LimiterUnit: KernelAudioUnit {
+    override class func makeKernel() -> DSPKernel { LimiterKernel() }
+    override class var parameterSpecs: [ParamSpec] {
+        [ParamSpec(address: 0, identifier: "gain", name: "Gain", range: -30...24, defaultValue: 0),
+         ParamSpec(address: 1, identifier: "ceiling", name: "Ceiling", range: -6...0, defaultValue: -1),
+         ParamSpec(address: 2, identifier: "on", name: "On", range: 0...1, defaultValue: 1)]
     }
 }
 

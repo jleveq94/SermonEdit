@@ -6,8 +6,10 @@ final class AudioPreviewEngine {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     let builtIns = BuiltInEffects()
+    /// Listening volume only: after the final limiter, so it never changes the export.
     private let outputGain = AVAudioUnitEQ(numberOfBands: 1)  // band stays bypassed; used for globalGain only
-    private let limiter = BuiltInEffects.makeLimiter()
+    /// Protects your ears/speakers when the listening volume is turned up.
+    private let safetyLimiter = BuiltInEffects.makeLimiter()
     private var plugins: [AVAudioUnit] = []
 
     private let feedQueue = DispatchQueue(label: "SermonEdit.audioFeed", qos: .userInteractive)
@@ -19,8 +21,15 @@ final class AudioPreviewEngine {
     private let chunkFrames: AVAudioFrameCount = 8192
     private let maxInFlight = 6
 
-    /// Output levels for the on-screen meters.
+    /// Output levels for the on-screen meters (the export level: after the
+    /// final limiter, before the listening volume).
     let meter = LevelMeter()
+    /// Loudness of the final output, for the Limiter's guide.
+    let loudness = LiveLoudness()
+    private let reduction = GainReductionMeter()
+    /// How far ahead audio is fed so that, after the effects' own delay, it
+    /// lines up with the picture.
+    private var lead: Double = 0
 
     private(set) var isPlaying = false
     var sampleRate: Double { reader?.sampleRate ?? 48_000 }
@@ -29,8 +38,20 @@ final class AudioPreviewEngine {
     init() {
         engine.attach(player)
         builtIns.nodes.forEach { engine.attach($0) }
+        engine.attach(builtIns.limiter)
         engine.attach(outputGain)
-        engine.attach(limiter)
+        engine.attach(safetyLimiter)
+    }
+
+    /// How hard the final limiter is working right now (dB of gain reduction, held briefly).
+    func readGainReduction() -> Double {
+        reduction.read(newest: Double(builtIns.limiterKernel?.takeGainReduction() ?? 0))
+    }
+
+    /// Total delay of the effects (ours report theirs; plugins report theirs).
+    private var processingLatency: Double {
+        let units = (builtIns.nodes + plugins + [builtIns.limiter]).compactMap { $0 as? AVAudioUnit }
+        return units.reduce(0) { $0 + max(0, $1.auAudioUnit.latency) }
     }
 
     func load(url: URL, channelMode: ChannelMode) throws {
@@ -66,16 +87,18 @@ final class AudioPreviewEngine {
         plugins = newPlugins
 
         let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
-        let chain: [AVAudioNode] = [player] + builtIns.nodes + plugins + [outputGain, limiter]
+        let chain: [AVAudioNode] = [player] + builtIns.nodes + plugins + [builtIns.limiter, outputGain, safetyLimiter]
         for node in chain { engine.disconnectNodeOutput(node) }
         for (a, b) in zip(chain, chain.dropFirst()) {
             engine.connect(a, to: b, format: format)
         }
-        engine.connect(limiter, to: engine.mainMixerNode, format: format)
-        engine.mainMixerNode.removeTap(onBus: 0)
-        let meter = self.meter
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+        engine.connect(safetyLimiter, to: engine.mainMixerNode, format: format)
+        // Meters read the final limiter's output: exactly what will be exported.
+        builtIns.limiter.removeTap(onBus: 0)
+        let meter = self.meter, loudness = self.loudness
+        builtIns.limiter.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in
             meter.ingest(buffer)
+            loudness.ingest(buffer)
         }
         engine.prepare()
         try engine.start()
@@ -93,7 +116,8 @@ final class AudioPreviewEngine {
             player.stop()
             buffersInFlight = 0
             startSeconds = max(0, seconds)
-            nextPosition = AVAudioFramePosition(startSeconds * reader.sampleRate)
+            lead = min(processingLatency, 0.5)
+            nextPosition = AVAudioFramePosition((startSeconds + lead) * reader.sampleRate)
             fillLocked(generation: generation)
         }
         if !engine.isRunning { try? engine.start() }
@@ -138,6 +162,22 @@ final class AudioPreviewEngine {
     func shutdown() {
         stop()
         engine.stop()
+    }
+}
+
+/// Holds the limiter's gain reduction for a moment so short peaks stay readable.
+final class GainReductionMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var shown = 0.0
+    private var lastRead = Date()
+
+    func read(newest: Double) -> Double {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        let dt = now.timeIntervalSince(lastRead)
+        lastRead = now
+        shown = max(newest, shown - 6 * dt)      // falls back at 6 dB/s
+        return max(0, shown)
     }
 }
 
