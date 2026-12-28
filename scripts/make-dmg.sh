@@ -10,7 +10,7 @@ DMG="build/SermonEdit-${VERSION}.dmg"
 
 ./scripts/build-app.sh
 
-echo "› Making $DMG…"
+echo "› Making ${DMG}…"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R build/SermonEdit.app "$STAGE/"
