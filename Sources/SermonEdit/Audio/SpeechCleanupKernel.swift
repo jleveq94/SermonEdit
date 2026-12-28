@@ -249,7 +249,7 @@ final class SpeechCleanupKernel: DSPKernel {
             noise[k] = target < noise[k] ? target : 0.97 * noise[k] + 0.03 * target
         }
 
-        // 2. Room echo: the (noise-free) level ~50 ms ago. Read it before it is overwritten.
+        // 2. Room echo: the level ~50 ms ago. Read it before it is overwritten.
         let old = history + ((historyIndex + 1) % (delayFrames + 1)) * bins
         let slot = history + historyIndex * bins
 
@@ -280,7 +280,10 @@ final class SpeechCleanupKernel: DSPKernel {
             for k in 0..<bins { gains[k] = 1; previousClean[k] = power[k] }
         }
 
-        for k in 0..<bins { slot[k] = max(fastPower[k] - noise[k], 0) }
+        // Store the full level, without taking the noise estimate off: in short
+        // pauses the tracker can mistake the room's echo tail for noise, and
+        // subtracting it would leave that echo untouched.
+        for k in 0..<bins { slot[k] = fastPower[k] }
         historyIndex = (historyIndex + 1) % (delayFrames + 1)
     }
 }
