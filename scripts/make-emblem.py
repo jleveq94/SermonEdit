@@ -62,9 +62,14 @@ def app_icon(size=1024):
     im.alpha_composite(e, (int((W - e.width) / 2), int((W - e.height) / 2)))
     return im.resize((size, size), Image.LANCZOS)
 
-emblem(1200, CREAM, NAVY).save(OUT / "emblem-cream.png")
-emblem(1200, NAVY, CREAM).save(OUT / "emblem-navy.png")
-emblem(1200, BLACK, WHITE).save(OUT / "emblem-black.png")
-emblem(1200, WHITE, BLACK).save(OUT / "emblem-white.png")
-app_icon().save(OUT / "app-icon-emblem.png")
-print("ok")
+def main():
+    emblem(1200, CREAM, NAVY).save(OUT / "emblem-cream.png")
+    emblem(1200, NAVY, CREAM).save(OUT / "emblem-navy.png")
+    emblem(1200, BLACK, WHITE).save(OUT / "emblem-black.png")
+    emblem(1200, WHITE, BLACK).save(OUT / "emblem-white.png")
+    app_icon().save(OUT / "app-icon-emblem.png")
+    print("ok")
+
+
+if __name__ == "__main__":
+    main()
