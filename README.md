@@ -129,6 +129,17 @@ Sources/SermonEdit/
 Tests/      Unit tests for the math (run with `swift test`)
 ```
 
+## Look and brand
+
+SermonEdit is the sister app of SermonRecord and uses the same brand style, with navy where SermonRecord uses burgundy:
+
+- **Colours:** Navy #1F2B45, Cream #F8F2EA, Honey #E3B27A and Copper #96582A. The editor uses dark navy panels with cream text and honey highlights.
+- **Neutral picture surround:** the area right around the video stays neutral grey on purpose, because a coloured surround changes how skin tones look.
+- **Type:** Marcellus for headings and the wordmark, and Josefin Sans in spaced capitals for section labels. Small control labels and numbers stay in the Mac system font so they're easy to read at small sizes.
+- **Emblem:** a cross over a video frame with a play button, in a cream badge. It's drawn in code (`UI/Brand.swift`), and the PNG versions are in `Branding/emblem/`. `scripts/make-emblem.py` and `scripts/make-icon.py` regenerate them.
+
+The fonts are bundled in `Resources/Fonts` under the SIL Open Font License (license files included).
+
 MP3 encoding uses [LAME](https://lame.sourceforge.io) 3.100 (encoder only), included in `Sources/CLame` under the LGPL license (see `Sources/CLame/COPYING.LGPL`).
 
 Project files are saved in `~/Library/Application Support/SermonEdit`, and decoded audio is cached in `~/Library/Caches/SermonEdit`. You can delete the cache at any time.

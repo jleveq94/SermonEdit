@@ -60,7 +60,8 @@ struct TabButton: View {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: selected ? .semibold : .regular))
                 Text(title)
-                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                    .font(Brand.sans(11.5, weight: selected ? .semibold : .regular))
+                    .tracking(0.4)
             }
             .foregroundStyle(selected ? Theme.accent : (hovering ? Theme.text : Theme.textDim))
             .frame(maxWidth: .infinity)

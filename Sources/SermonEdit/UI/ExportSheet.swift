@@ -20,7 +20,7 @@ struct ExportSheet: View {
                     .frame(width: 32, height: 32)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Export").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Export").font(Theme.heading(21)).foregroundStyle(Theme.text)
                     Text("\(model.sourceURL?.deletingPathExtension().lastPathComponent ?? "Sermon") · \(EditMath.timecode(model.outputDuration, fps: model.frameRate))")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.textFaint)

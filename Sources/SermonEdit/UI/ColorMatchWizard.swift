@@ -82,7 +82,7 @@ struct ColorMatchWizard: View {
                 .frame(width: 32, height: 32)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.14)))
             VStack(alignment: .leading, spacing: 1) {
-                Text("Color Match").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Color Match").font(Theme.heading(21)).foregroundStyle(Theme.text)
                 Text(profile.map { "Matching to “\($0.name)”" } ?? "First-time setup — creating a profile")
                     .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
             }
@@ -97,7 +97,7 @@ struct ColorMatchWizard: View {
                                 Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.accent)
                             } else {
                                 Text("\(s.rawValue + 1)").font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(s == step ? Color.black.opacity(0.85) : Theme.textFaint)
+                                    .foregroundStyle(s == step ? Theme.onAccent : Theme.textFaint)
                             }
                         }
                         .frame(width: 18, height: 18)
@@ -208,7 +208,7 @@ struct ColorMatchWizard: View {
                         Spacer()
                         Text(showBefore ? "BEFORE" : "AFTER")
                             .font(.system(size: 10, weight: .bold)).tracking(0.8)
-                            .foregroundStyle(showBefore ? Color.black.opacity(0.85) : Theme.text)
+                            .foregroundStyle(showBefore ? Theme.onAccent : Theme.text)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Capsule().fill(showBefore ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.ultraThinMaterial)))
                             .onLongPressGesture(minimumDuration: 0, pressing: { showBefore = $0 }, perform: {})
@@ -245,7 +245,7 @@ struct ColorMatchWizard: View {
 
     private func stepTitle(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(title).font(Theme.heading(19)).foregroundStyle(Theme.text)
             Text(text).font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
         }

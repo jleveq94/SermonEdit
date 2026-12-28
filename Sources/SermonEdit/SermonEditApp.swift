@@ -7,6 +7,10 @@ struct SermonEditApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = EditorModel()
 
+    init() {
+        Brand.registerFonts()   // Marcellus and Josefin Sans, before any view draws
+    }
+
     var body: some Scene {
         Window("SermonEdit", id: "main") {
             ContentView()
@@ -34,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched straight from `swift run` (no app bundle).
         NSApp.setActivationPolicy(.regular)
-        // The editor is designed as a dark grading suite, like pro colour tools.
+        // Dark navy editor (brand colours), with a neutral surround around the picture.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.activate(ignoringOtherApps: true)
     }

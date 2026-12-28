@@ -360,7 +360,7 @@ struct CutChip: View {
         HStack(spacing: 6) {
             Text("\(index)")
                 .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(Color.black.opacity(0.8))
+                .foregroundStyle(Theme.onAccent)
                 .frame(width: 15, height: 15)
                 .background(Circle().fill(Theme.danger))
             Button {

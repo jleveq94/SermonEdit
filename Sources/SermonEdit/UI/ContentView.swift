@@ -22,6 +22,11 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
+                BrandMark(height: 18)
+                    .padding(.horizontal, 4)
+                    .help("SermonEdit")
+            }
+            ToolbarItem(placement: .navigation) {
                 Button {
                     presentOpenPanel(model: model)
                 } label: { Label("Open", systemImage: "folder") }
@@ -88,7 +93,7 @@ struct ViewerArea: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Theme.window
+            Theme.viewerSurround     // neutral, so it doesn't tint how skin tones look
             PlayerView(player: model.player)
                 .overlay { PickOverlay() }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -131,7 +136,7 @@ struct PickBanner: View {
                 .padding(.horizontal, 8).padding(.vertical, 2)
                 .background(Capsule().fill(Color.black.opacity(0.18)))
         }
-        .foregroundStyle(Color.black.opacity(0.85))
+        .foregroundStyle(Theme.onAccent)
         .padding(.leading, 11).padding(.trailing, 5).padding(.vertical, 5)
         .background(Capsule().fill(Theme.accent))
         .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
@@ -210,7 +215,7 @@ struct Badge: View {
             Image(systemName: icon).font(.system(size: 9.5, weight: .bold))
             Text(text).font(.system(size: 10.5, weight: .semibold)).tracking(filled ? 0.8 : 0)
         }
-        .foregroundStyle(filled ? Color.black.opacity(0.85) : color)
+        .foregroundStyle(filled ? Theme.onAccent : color)
         .padding(.horizontal, 9)
         .padding(.vertical, 4.5)
         .background(Capsule().fill(filled ? AnyShapeStyle(color) : AnyShapeStyle(.ultraThinMaterial)))
@@ -302,7 +307,7 @@ struct PlayButton: View {
         Button(action: action) {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color.black.opacity(0.85))
+                .foregroundStyle(Theme.onAccent)
                 .offset(x: isPlaying ? 0 : 1.5)
                 .frame(width: 40, height: 40)
                 .background(
@@ -329,7 +334,7 @@ struct CompareButton: View {
             Text("Compare")
                 .font(.system(size: 11.5, weight: .medium))
         }
-        .foregroundStyle(model.compareOriginal ? Color.black.opacity(0.85) : (hovering ? Theme.text : Theme.textDim))
+        .foregroundStyle(model.compareOriginal ? Theme.onAccent : (hovering ? Theme.text : Theme.textDim))
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Capsule().fill(model.compareOriginal ? Theme.accent : (hovering ? Theme.raised : Color.clear)))
@@ -350,16 +355,14 @@ struct WelcomeView: View {
     var body: some View {
         VStack(spacing: 28) {
             Spacer()
-            VStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 112, height: 112)
-                    .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
-                Text("SermonEdit")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                Text("Brighten, color and polish the sound of your sermon recordings.")
-                    .font(.system(size: 14))
+            VStack(spacing: 18) {
+                EmblemView()
+                    .frame(width: 118, height: 118)
+                    .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+                Wordmark(size: 46)
+                Text("Polish every sermon, every week")
+                    .font(Brand.sans(15))
+                    .tracking(0.6)
                     .foregroundStyle(Theme.textDim)
             }
 

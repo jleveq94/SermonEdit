@@ -2,35 +2,47 @@ import SwiftUI
 
 // MARK: - Theme
 
-/// Dark, neutral "grading suite" palette with the warm amber from the app icon.
+/// Brand palette for the editor: deep navy surfaces (from the SermonEdit navy),
+/// cream text and honey accents, the same family as SermonRecord.
+///
+/// The area right around the picture (`viewerSurround`) stays neutral grey on
+/// purpose: a coloured surround shifts how skin tones look, so colour decisions
+/// are made against neutral, like in pro grading suites.
 enum Theme {
-    static let window = Color(red: 0.071, green: 0.075, blue: 0.090)
-    static let panel = Color(red: 0.098, green: 0.102, blue: 0.122)
-    static let raised = Color(red: 0.137, green: 0.145, blue: 0.169)
-    static let raisedHover = Color(red: 0.170, green: 0.178, blue: 0.205)
-    static let well = Color(red: 0.055, green: 0.058, blue: 0.070)
-    static let hairline = Color.white.opacity(0.07)
-    static let hairlineStrong = Color.white.opacity(0.13)
+    static let window = Color(red: 0.078, green: 0.102, blue: 0.157)       // #141A28
+    static let panel = Color(red: 0.098, green: 0.129, blue: 0.196)        // #192132
+    static let raised = Color(red: 0.133, green: 0.176, blue: 0.267)       // ≈ brand navy
+    static let raisedHover = Color(red: 0.165, green: 0.216, blue: 0.318)
+    static let well = Color(red: 0.055, green: 0.071, blue: 0.110)         // #0E121C
+    static let viewerSurround = Color(red: 0.075, green: 0.075, blue: 0.080)
+    static let hairline = Brand.cream.opacity(0.08)
+    static let hairlineStrong = Brand.cream.opacity(0.15)
 
-    static let text = Color.white.opacity(0.90)
-    static let textDim = Color.white.opacity(0.56)
-    static let textFaint = Color.white.opacity(0.32)
+    static let text = Brand.cream.opacity(0.92)
+    static let textDim = Brand.cream.opacity(0.60)
+    static let textFaint = Brand.cream.opacity(0.36)
 
-    static let accent = Color(red: 0.965, green: 0.643, blue: 0.361)   // amber
-    static let accentDeep = Color(red: 0.902, green: 0.475, blue: 0.282)
-    static let danger = Color(red: 0.937, green: 0.341, blue: 0.341)
-    static let trim = Color(red: 0.420, green: 0.835, blue: 0.584)
-    static let titleLane = Color(red: 0.443, green: 0.616, blue: 1.000)
+    static let accent = Brand.honey
+    static let accentDeep = Color(red: 0.800, green: 0.565, blue: 0.333)   // deeper honey, for gradients
+    static let copper = Brand.copper
+    /// Text and icons drawn on top of the honey accent.
+    static let onAccent = Brand.navy
+    static let danger = Color(red: 0.886, green: 0.392, blue: 0.353)       // muted brick
+    static let trim = Color(red: 0.553, green: 0.769, blue: 0.604)         // sage
+    static let titleLane = Color(red: 0.553, green: 0.659, blue: 0.851)    // dusty blue
 
     static let mono = Font.system(size: 11, weight: .medium, design: .monospaced)
     static let label = Font.system(size: 11.5)
-    static let sectionTitle = Font.system(size: 10.5, weight: .semibold)
+    /// Spaced-capital section headers in Josefin Sans, as in the brand guide.
+    static let sectionTitle = Brand.sans(11.5, weight: .semibold)
+    /// Sheet and window headings in Marcellus.
+    static func heading(_ size: CGFloat = 19) -> Font { Brand.serif(size) }
 }
 
 // MARK: - Professional slider
 
 /// Thin-track slider. The fill grows from the default value (centre for
-/// bipolar controls), the value turns amber when changed, double-click the
+/// bipolar controls), the value turns honey when changed, double-click the
 /// name or click ↺ to reset.
 struct AdjustSlider: View {
     let title: String
@@ -93,7 +105,7 @@ struct AdjustSlider: View {
                             .offset(x: x0 - 0.5)
                     }
                     Circle()
-                        .fill(Color.white)
+                        .fill(Brand.cream)
                         .frame(width: dragging || hovering ? 13 : 11, height: dragging || hovering ? 13 : 11)
                         .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                         .overlay(Circle().stroke(changed ? Theme.accent : Color.clear, lineWidth: 1.5))
@@ -158,7 +170,7 @@ struct InspectorSection<Content: View>: View {
                     .frame(width: 16)
                 Text(title.uppercased())
                     .font(Theme.sectionTitle)
-                    .tracking(0.9)
+                    .tracking(1.6)
                     .foregroundStyle(hovering ? Theme.text : Theme.textDim)
                 if isModified {
                     Circle().fill(Theme.accent).frame(width: 5, height: 5)
@@ -353,7 +365,7 @@ struct IconButton: View {
     }
 }
 
-/// Amber primary action button.
+/// Honey primary action button.
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         PrimaryButtonBody(configuration: configuration)
@@ -365,7 +377,7 @@ struct PrimaryButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Color.black.opacity(isEnabled ? 0.85 : 0.4))
+                .foregroundStyle(Theme.onAccent.opacity(isEnabled ? 1 : 0.5))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 7)
                 .background(
@@ -470,8 +482,8 @@ struct ColorWheel: View {
         VStack(spacing: 8) {
             HStack(spacing: 4) {
                 Text(title.uppercased())
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .tracking(0.8)
+                    .font(Brand.sans(10.5, weight: .semibold))
+                    .tracking(1.3)
                     .foregroundStyle(value.isNeutral ? Theme.textDim : Theme.accent)
                 if !value.isNeutral {
                     Button { withAnimation(.easeOut(duration: 0.15)) { value = WheelValue() } } label: {
@@ -507,7 +519,7 @@ struct ColorWheel: View {
                     }
                     .stroke(Theme.accent.opacity(0.6), lineWidth: 1)
                     Circle()
-                        .fill(Color.white)
+                        .fill(Brand.cream)
                         .frame(width: 10, height: 10)
                         .overlay(Circle().stroke(Theme.accent, lineWidth: value.isNeutral ? 0 : 2))
                         .shadow(color: .black.opacity(0.6), radius: 2, y: 1)
@@ -549,7 +561,7 @@ struct MiniSlider: View {
                         .frame(width: abs(x - w / 2), height: 3)
                         .offset(x: min(x, w / 2))
                     Rectangle().fill(Theme.textFaint).frame(width: 1, height: 6).offset(x: w / 2 - 0.5)
-                    Circle().fill(Color.white).frame(width: 9, height: 9).offset(x: x - 4.5)
+                    Circle().fill(Brand.cream).frame(width: 9, height: 9).offset(x: x - 4.5)
                 }
                 .frame(width: w, height: 12)
                 .contentShape(Rectangle())

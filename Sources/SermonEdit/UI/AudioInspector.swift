@@ -312,7 +312,7 @@ struct PluginPicker: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(Theme.accent)
-                Text("Add Plugin").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Add Plugin").font(Theme.heading(21)).foregroundStyle(Theme.text)
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textFaint)
