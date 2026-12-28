@@ -74,6 +74,16 @@ This creates `SermonEdit.app` and copies it to your Applications folder. To buil
 
 Alternatively, if you have Xcode installed, open `Package.swift` in Xcode and press ▶︎ Run.
 
+### Making a DMG for a release
+
+```bash
+./scripts/make-dmg.sh
+```
+
+This builds the app and creates `build/SermonEdit-<version>.dmg`, named after the version in `Resources/Info.plist` (`CFBundleShortVersionString`). To release a new version, change that number first. Pushing a tag such as `v1.0.0` also makes GitHub Actions build the DMG and attach it to a GitHub release.
+
+The app is signed ad-hoc (no Apple Developer ID), so on another Mac the first launch needs a right-click on SermonEdit → **Open** → **Open**.
+
 ### Using Waves plugins
 
 1. In **Waves Central**, make sure your plugins are installed with the **AU** (Audio Unit) format and that they are licensed on this Mac.
