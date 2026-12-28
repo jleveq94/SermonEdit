@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Logo lockups for the brand package: icon + "SermonEdit" wordmark (Inter Bold).
-Writes Branding/logo-horizontal-dark.png, logo-horizontal-transparent.png, logo-stacked-dark.png."""
+Writes Branding/logo-horizontal-dark.png, logo-horizontal-transparent.png (for dark backgrounds),
+logo-horizontal-on-light.png, logo-stacked-dark.png."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -21,7 +22,7 @@ def glow(size, center, radius, color):
     d.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
     return g.filter(ImageFilter.GaussianBlur(radius * 0.6))
 
-def horizontal(bg):
+def horizontal(bg, text=TEXT):
     W, H = 2400, 800
     img = Image.new("RGBA", (W, H), bg or (0, 0, 0, 0))
     if bg:
@@ -30,7 +31,7 @@ def horizontal(bg):
     img.alpha_composite(ic, (150, 120))
     d = ImageDraw.Draw(img)
     f = ImageFont.truetype(bold, 250)
-    d.text((780, 400), "Sermon", font=f, fill=TEXT, anchor="lm")
+    d.text((780, 400), "Sermon", font=f, fill=text, anchor="lm")
     w = d.textlength("Sermon", font=f)
     d.text((780 + w, 400), "Edit", font=f, fill=AMBER, anchor="lm")
     return img
@@ -53,5 +54,6 @@ def stacked():
 
 horizontal(BG).convert("RGB").save(OUT / "logo-horizontal-dark.png")
 horizontal(None).save(OUT / "logo-horizontal-transparent.png")
+horizontal(None, text=(18, 19, 23, 255)).save(OUT / "logo-horizontal-on-light.png")
 stacked().convert("RGB").save(OUT / "logo-stacked-dark.png")
 print("ok")
