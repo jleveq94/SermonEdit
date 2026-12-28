@@ -2,13 +2,24 @@ name: Build
 
 on:
   push:
+    branches: ["**"]
   pull_request:
+  # Every time a release is published on GitHub, build its DMG and attach it.
+  release:
+    types: [published]
+  # Run by hand (Actions → Build → Run workflow) to add a DMG to an existing release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach the DMG to (for example v1.0.0)"
+        required: true
 
 permissions:
-  contents: write   # to attach the DMG to a release when a v* tag is pushed
+  contents: write   # to attach the DMG to the release
 
 jobs:
   build:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -22,10 +33,26 @@ jobs:
         with:
           name: SermonEdit-dmg
           path: build/SermonEdit-*.dmg
-      - name: Attach DMG to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+  release:
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Use the release's version number in the app
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "SermonEdit ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" build/SermonEdit-*.dmg --clobber
+          VERSION="${TAG#v}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" Resources/Info.plist
+          echo "Building SermonEdit $VERSION"
+      - name: Test
+        run: swift test
+      - name: Build app and DMG
+        run: ./scripts/make-dmg.sh
+      - name: Attach the DMG to the release
+        run: gh release upload "$TAG" build/SermonEdit-*.dmg --clobber --repo "$GITHUB_REPOSITORY"

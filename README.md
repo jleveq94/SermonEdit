@@ -80,7 +80,9 @@ Alternatively, if you have Xcode installed, open `Package.swift` in Xcode and pr
 ./scripts/make-dmg.sh
 ```
 
-This builds the app and creates `build/SermonEdit-<version>.dmg`, named after the version in `Resources/Info.plist` (`CFBundleShortVersionString`). To release a new version, change that number first. Pushing a tag such as `v1.0.0` also makes GitHub Actions build the DMG and attach it to a GitHub release.
+This builds the app and creates `build/SermonEdit-<version>.dmg`, named after the version in `Resources/Info.plist` (`CFBundleShortVersionString`).
+
+**Releases build their own DMG.** Publish a release on GitHub with a tag like `v1.1.0` and GitHub Actions builds the app at that tag, sets its version to 1.1.0, and attaches `SermonEdit-1.1.0.dmg` to the release after a few minutes. To add a DMG to an existing release, open **Actions → Build → Run workflow** and enter its tag.
 
 The app is signed ad-hoc (no Apple Developer ID), so on another Mac the first launch needs a right-click on SermonEdit → **Open** → **Open**.
 
