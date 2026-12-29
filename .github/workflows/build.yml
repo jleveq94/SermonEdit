@@ -20,7 +20,8 @@ permissions:
 jobs:
   build:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    runs-on: macos-15
+    # Intel runners: Apple Silicon ones are often too busy to pick up jobs. The app is still built for Apple Silicon (--arch arm64).
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -36,7 +37,8 @@ jobs:
 
   release:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
+    # Intel runners: Apple Silicon ones are often too busy to pick up jobs. The app is still built for Apple Silicon (--arch arm64).
+    runs-on: macos-15-intel
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
