@@ -40,7 +40,11 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 - **Archive master:** ProRes 422 HQ `.mov`
 - **Audio only:** MP3 for podcasts (mono 128 kbps recommended for speech, about 58 MB per hour), M4A, or WAV
 
-**Saved automatically:** your edits return when you reopen the same video. Save a **Look** (picture and sound, including plugin settings) and choose **Use for all new sermons**, and every new recording starts already corrected.
+**Projects:** each sermon is a project file (`.sermonedit`, kept in Documents ▸ SermonEdit Projects unless you choose elsewhere). Use **New Project from Video** (⌘N), **Open Project** (⌘O) or **Open Recent** to move between recordings at any time. Once saved, a project saves itself as you work; double-click one in Finder to open it. The project stores your edits and where the recording is, not a copy of the video.
+
+**Before/after:** every Picture and Audio section has an on/off switch in its header. Off keeps the settings but skips them, in the preview and the export, so you can hear or see the difference instantly.
+
+**Looks:** Save a **Look** (picture and sound, including plugin settings) and choose **Use for all new sermons**, and every new recording starts already corrected.
 
 ## Why brightening won't make it pixelated
 
@@ -115,7 +119,8 @@ After the first week, save your settings as a Look and click **Use for all new s
 | I / O | Set start / end at the playhead |
 | X | Mark the start, then the end, of a section to cut |
 | C | Compare with the original |
-| ⌘O / ⌘S | Open / save |
+| ⌘N / ⌘O | New project from video / open project |
+| ⌘S / ⇧⌘S | Save / save as |
 
 ## Things to check
 
