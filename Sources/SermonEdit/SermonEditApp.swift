@@ -8,7 +8,7 @@ struct SermonEditApp: App {
     @StateObject private var model = EditorModel()
 
     init() {
-        Brand.registerFonts()   // Marcellus and Josefin Sans, before any view draws
+        Brand.registerFonts()   // Cormorant Garamond, before any view draws
     }
 
     var body: some Scene {
@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched straight from `swift run` (no app bundle).
         NSApp.setActivationPolicy(.regular)
-        // Dark navy editor (brand colours), with a neutral surround around the picture.
+        // Dark green editor (brand colours), with a neutral surround around the picture.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.activate(ignoringOtherApps: true)
     }

@@ -4,16 +4,21 @@ import SwiftUI
 
 // MARK: - Brand
 //
-// SermonEdit is the sister app of SermonRecord. Its brand uses the same fonts and
-// badge style, with navy where SermonRecord uses burgundy:
-//   Navy #1F2B45 · Cream #F8F2EA · Honey #E3B27A · Copper #96582A
-//   Marcellus for headings, Josefin Sans in spaced capitals for labels.
+// From the "SermonEdit Logo Design" Figma file: a gold steeple whose door is a
+// playhead, on Chapel Green.
+//   Chapel Green #203F37 · Warm Gold #E8BD78 · Parchment #F7F3E9 · Editor Ink #141E1B
+//   Cormorant Garamond SemiBold (and SemiBold Italic for "Edit") for display type,
+//   the system font for the interface.
 
 enum Brand {
-    static let navy = Color(red: 0.122, green: 0.169, blue: 0.271)     // #1F2B45
-    static let cream = Color(red: 0.973, green: 0.949, blue: 0.918)    // #F8F2EA
-    static let honey = Color(red: 0.890, green: 0.698, blue: 0.478)    // #E3B27A
-    static let copper = Color(red: 0.588, green: 0.345, blue: 0.165)   // #96582A
+    static let green = Color(red: 0.125, green: 0.247, blue: 0.216)    // #203F37 Chapel Green
+    static let gold = Color(red: 0.910, green: 0.741, blue: 0.471)     // #E8BD78 Warm Gold
+    static let parchment = Color(red: 0.969, green: 0.953, blue: 0.914) // #F7F3E9 Parchment
+    static let ink = Color(red: 0.078, green: 0.118, blue: 0.106)      // #141E1B Editor Ink
+    /// Warm white for text on green (#FFF6E8).
+    static let cream = Color(red: 1.0, green: 0.965, blue: 0.910)
+    /// Deep warm brown from the brand's button art (#4D3C2D), for secondary accents.
+    static let bronze = Color(red: 0.604, green: 0.451, blue: 0.255)
 
     /// Registers the bundled fonts (Resources/Fonts, SIL Open Font License) for
     /// this process. Falls back to the source tree when run with `swift run`.
@@ -35,127 +40,86 @@ enum Brand {
         }
     }
 
-    /// Marcellus, the serif used for the wordmark and headings.
-    static func serif(_ size: CGFloat) -> Font { .custom("Marcellus-Regular", size: size) }
+    /// Cormorant Garamond SemiBold, for the wordmark and headings.
+    static func serif(_ size: CGFloat) -> Font { .custom("CormorantGaramond-SemiBold", size: size) }
 
-    /// Josefin Sans. Use with `.tracking` for spaced-capital labels.
+    /// Cormorant Garamond SemiBold Italic (the "Edit" in the wordmark).
+    static func serifItalic(_ size: CGFloat) -> Font { .custom("CormorantGaramond-SemiBoldItalic", size: size) }
+
+    /// Interface type: the system font, as the brand guide asks.
     static func sans(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        switch weight {
-        case .bold, .heavy, .black: return .custom("JosefinSans-Bold", size: size)
-        case .semibold, .medium: return .custom("JosefinSans-SemiBold", size: size)
-        default: return .custom("JosefinSans-Regular", size: size)
-        }
+        .system(size: size, weight: weight)
     }
 }
 
 // MARK: - Emblem
 
-/// The SermonEdit badge: a cream disc with a thin outer ring, holding a cross with
-/// rays above a video frame and play button. Same geometry as the brand files
-/// (a 300 × 300 grid), so it matches the Canva logo exactly.
+/// The SermonEdit steeple: a church outline with a cross, whose door is a
+/// playhead. Line art, drawn with the same paths as the Figma file.
 struct EmblemView: View {
-    var disc: Color = Brand.cream
-    var ink: Color = Brand.navy
+    var color: Color = Brand.gold
 
     var body: some View {
-        ZStack {
-            EmblemDiscShape().fill(disc, style: FillStyle(eoFill: true))
-            EmblemGlyphShape().fill(ink)                                    // overlapping bars: non-zero fill
-            EmblemFrameShape().fill(ink, style: FillStyle(eoFill: true))    // outline: outer minus inner
+        GeometryReader { geo in
+            let scale = min(geo.size.width / SteeplePath.box.width, geo.size.height / SteeplePath.box.height)
+            SteeplePath()
+                .stroke(color, style: StrokeStyle(lineWidth: 7 * scale, lineCap: .round, lineJoin: .round))
         }
-        .aspectRatio(1, contentMode: .fit)
+        .aspectRatio(SteeplePath.box.width / SteeplePath.box.height, contentMode: .fit)
+        .accessibilityHidden(true)
     }
 }
 
-/// Outer ring (r 150 → 144) and inner disc (r 135).
-struct EmblemDiscShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 300
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        var p = Path()
-        for r in [150.0, 144.0, 135.0] {
-            p.addEllipse(in: CGRect(x: c.x - r * s, y: c.y - r * s, width: 2 * r * s, height: 2 * r * s))
-        }
-        return p
-    }
-}
+/// The steeple and playhead, in the Figma file's coordinates, scaled to fit.
+struct SteeplePath: Shape {
+    /// The drawing's bounds including the stroke (the Figma viewBox 209 1 142 194).
+    static let box = CGRect(x: 209, y: 1, width: 142, height: 194)
 
-struct EmblemGlyphShape: Shape {
     func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 300
-        let o = CGPoint(x: rect.midX - 150 * s, y: rect.midY - 150 * s)
-        func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
-            CGRect(x: o.x + x * s, y: o.y + y * s, width: w * s, height: h * s)
-        }
+        let b = Self.box
+        let s = min(rect.width / b.width, rect.height / b.height)
+        let ox = rect.midX - b.width * s / 2, oy = rect.midY - b.height * s / 2
+        func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: ox + (x - b.minX) * s, y: oy + (y - b.minY) * s) }
         var p = Path()
+        // Church outline, open at the door.
+        p.move(to: pt(242, 169))
+        for (x, y) in [(221.0, 169.0), (221, 103), (251, 82), (251, 72), (280, 34), (309, 72), (309, 82),
+                       (339, 103), (339, 169), (276, 169)] {
+            p.addLine(to: pt(x, y))
+        }
         // Cross
-        p.addRoundedRect(in: r(144, 36, 12, 116), cornerSize: CGSize(width: 6 * s, height: 6 * s))
-        p.addRoundedRect(in: r(120, 62, 60, 12), cornerSize: CGSize(width: 6 * s, height: 6 * s))
-        // Rays either side of the cross
-        for (x, y, h) in [(107.0, 100.0, 38.0), (182.0, 100.0, 38.0), (80.0, 114.0, 20.0), (209.0, 114.0, 20.0)] {
-            p.addRoundedRect(in: r(x, y, 11, h), cornerSize: CGSize(width: 5.5 * s, height: 5.5 * s))
-        }
-        // Play button (sits inside the video frame)
-        p.move(to: CGPoint(x: o.x + 138 * s, y: o.y + 180 * s))
-        p.addLine(to: CGPoint(x: o.x + 172 * s, y: o.y + 199 * s))
-        p.addLine(to: CGPoint(x: o.x + 138 * s, y: o.y + 218 * s))
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// The video frame outline; fill with even-odd so the inner rectangle is cut out.
-struct EmblemFrameShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 300
-        let o = CGPoint(x: rect.midX - 150 * s, y: rect.midY - 150 * s)
-        var p = Path()
-        p.addRoundedRect(in: CGRect(x: o.x + 62 * s, y: o.y + 158 * s, width: 176 * s, height: 82 * s),
-                         cornerSize: CGSize(width: 14 * s, height: 14 * s))
-        p.addRoundedRect(in: CGRect(x: o.x + 74 * s, y: o.y + 170 * s, width: 152 * s, height: 58 * s),
-                         cornerSize: CGSize(width: 4 * s, height: 4 * s))
+        p.move(to: pt(280, 34)); p.addLine(to: pt(280, 12))
+        p.move(to: pt(269, 21)); p.addLine(to: pt(291, 21))
+        // Playhead (the door)
+        p.move(to: pt(259, 184)); p.addLine(to: pt(259, 103)); p.addLine(to: pt(308, 125)); p.addLine(to: pt(259, 147))
         return p
     }
 }
 
 // MARK: - Wordmark
 
-/// "SERMON" in Marcellus over "EDIT" in spaced Josefin Sans, as in the brand guide.
+/// "Sermon" in Cormorant Garamond SemiBold, "Edit" in its italic, set tight.
 struct Wordmark: View {
     var size: CGFloat = 40
     var color: Color = Brand.cream
-    var accent: Color = Brand.honey
 
     var body: some View {
-        VStack(spacing: size * 0.06) {
-            Text("SERMON")
-                .font(Brand.serif(size))
-                .tracking(size * 0.05)
-                .foregroundStyle(color)
-            Text("EDIT")
-                .font(Brand.sans(size * 0.43))
-                .tracking(size * 0.43 * 0.46)
-                .foregroundStyle(accent)
-                .padding(.leading, size * 0.43 * 0.46)   // balance the trailing tracking
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("SermonEdit")
+        (Text("Sermon").font(Brand.serif(size)) + Text("Edit").font(Brand.serifItalic(size)))
+            .tracking(-size * 0.045)
+            .foregroundStyle(color)
+            .fixedSize()
+            .accessibilityLabel("SermonEdit")
     }
 }
 
-/// Small horizontal lockup for toolbars: emblem + "SERMON EDIT" on one line.
+/// Small horizontal lockup for toolbars: steeple + wordmark on one line.
 struct BrandMark: View {
     var height: CGFloat = 20
 
     var body: some View {
-        HStack(spacing: height * 0.4) {
-            EmblemView().frame(width: height, height: height)
-            HStack(spacing: height * 0.28) {
-                Text("SERMON").font(Brand.serif(height * 0.72)).tracking(height * 0.04)
-                    .foregroundStyle(Theme.text)
-                Text("EDIT").font(Brand.sans(height * 0.5, weight: .semibold)).tracking(height * 0.2)
-                    .foregroundStyle(Theme.accent)
-            }
+        HStack(spacing: height * 0.35) {
+            EmblemView(color: Theme.accent).frame(height: height * 1.1)
+            Wordmark(size: height * 1.05, color: Theme.text)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("SermonEdit")

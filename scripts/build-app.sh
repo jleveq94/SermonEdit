@@ -16,7 +16,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SermonEdit"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-# Brand fonts (Marcellus, Josefin Sans; SIL Open Font License), registered at launch.
+# Brand fonts (Cormorant Garamond; SIL Open Font License), registered at launch.
 cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
 
 # Ad-hoc signature, no hardened runtime: lets the app load Waves and other

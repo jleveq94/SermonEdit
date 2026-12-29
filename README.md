@@ -149,12 +149,13 @@ Tests/      Unit tests for the math (run with `swift test`)
 
 ## Look and brand
 
-SermonEdit is the sister app of SermonRecord and uses the same brand style, with navy where SermonRecord uses burgundy:
+The logo and colours come from the "SermonEdit Logo Design" Figma file:
 
-- **Colours:** Navy #1F2B45, Cream #F8F2EA, Honey #E3B27A and Copper #96582A. The editor uses dark navy panels with cream text and honey highlights.
+- **Emblem:** a gold steeple and cross whose door is a playhead. It's drawn in code (`UI/Brand.swift`) with the same paths as the Figma file. SVG and PNG versions are in `Branding/`.
+- **Colours:** Chapel Green #203F37, Warm Gold #E8BD78, Parchment #F7F3E9 and Editor Ink #141E1B. The editor uses dark green panels with warm cream text and gold highlights.
 - **Neutral picture surround:** the area right around the video stays neutral grey on purpose, because a coloured surround changes how skin tones look.
-- **Type:** Marcellus for headings and the wordmark, and Josefin Sans in spaced capitals for section labels. Small control labels and numbers stay in the Mac system font so they're easy to read at small sizes.
-- **Emblem:** a cross over a video frame with a play button, in a cream badge. It's drawn in code (`UI/Brand.swift`), and the PNG versions are in `Branding/emblem/`. `scripts/make-emblem.py` and `scripts/make-icon.py` regenerate them.
+- **Type:** Cormorant Garamond SemiBold for the wordmark and headings ("Sermon" upright, "*Edit*" in italic). Everything else uses the Mac system font.
+- **Regenerating the icon:** `node scripts/make-icon.js` (needs Playwright) writes `Resources/AppIcon.png` and `Branding/`, then `python3 scripts/make-icns.py` (needs Pillow) makes `Resources/AppIcon.icns`.
 
 The fonts are bundled in `Resources/Fonts` under the SIL Open Font License (license files included).
 

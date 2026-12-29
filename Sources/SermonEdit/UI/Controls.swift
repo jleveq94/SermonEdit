@@ -2,18 +2,18 @@ import SwiftUI
 
 // MARK: - Theme
 
-/// Brand palette for the editor: deep navy surfaces (from the SermonEdit navy),
-/// cream text and honey accents, the same family as SermonRecord.
+/// Brand palette for the editor: Editor Ink and Chapel Green surfaces, warm
+/// cream text and Warm Gold accents, from the SermonEdit logo.
 ///
 /// The area right around the picture (`viewerSurround`) stays neutral grey on
 /// purpose: a coloured surround shifts how skin tones look, so colour decisions
 /// are made against neutral, like in pro grading suites.
 enum Theme {
-    static let window = Color(red: 0.078, green: 0.102, blue: 0.157)       // #141A28
-    static let panel = Color(red: 0.098, green: 0.129, blue: 0.196)        // #192132
-    static let raised = Color(red: 0.133, green: 0.176, blue: 0.267)       // ≈ brand navy
-    static let raisedHover = Color(red: 0.165, green: 0.216, blue: 0.318)
-    static let well = Color(red: 0.055, green: 0.071, blue: 0.110)         // #0E121C
+    static let window = Brand.ink                                           // #141E1B
+    static let panel = Color(red: 0.094, green: 0.149, blue: 0.133)        // #182622
+    static let raised = Color(red: 0.125, green: 0.204, blue: 0.180)       // #20342E
+    static let raisedHover = Color(red: 0.157, green: 0.255, blue: 0.224)  // #284139
+    static let well = Color(red: 0.051, green: 0.082, blue: 0.075)         // #0D1513
     static let viewerSurround = Color(red: 0.075, green: 0.075, blue: 0.080)
     static let hairline = Brand.cream.opacity(0.08)
     static let hairlineStrong = Brand.cream.opacity(0.15)
@@ -22,21 +22,21 @@ enum Theme {
     static let textDim = Brand.cream.opacity(0.60)
     static let textFaint = Brand.cream.opacity(0.36)
 
-    static let accent = Brand.honey
-    static let accentDeep = Color(red: 0.800, green: 0.565, blue: 0.333)   // deeper honey, for gradients
-    static let copper = Brand.copper
-    /// Text and icons drawn on top of the honey accent.
-    static let onAccent = Brand.navy
+    static let accent = Brand.gold
+    static let accentDeep = Color(red: 0.792, green: 0.596, blue: 0.333)   // deeper gold, for gradients
+    static let copper = Brand.bronze
+    /// Text and icons drawn on top of the gold accent.
+    static let onAccent = Color(red: 0.125, green: 0.204, blue: 0.169)     // #20342B, as on the brand's gold keys
     static let danger = Color(red: 0.886, green: 0.392, blue: 0.353)       // muted brick
-    static let trim = Color(red: 0.553, green: 0.769, blue: 0.604)         // sage
+    static let trim = Color(red: 0.580, green: 0.800, blue: 0.627)         // sage
     static let titleLane = Color(red: 0.553, green: 0.659, blue: 0.851)    // dusty blue
 
     static let mono = Font.system(size: 11, weight: .medium, design: .monospaced)
     static let label = Font.system(size: 11.5)
-    /// Spaced-capital section headers in Josefin Sans, as in the brand guide.
+    /// Spaced-capital section headers.
     static let sectionTitle = Brand.sans(11.5, weight: .semibold)
-    /// Sheet and window headings in Marcellus.
-    static func heading(_ size: CGFloat = 19) -> Font { Brand.serif(size) }
+    /// Sheet and window headings in Cormorant Garamond (set a little larger: it runs small).
+    static func heading(_ size: CGFloat = 19) -> Font { Brand.serif(size * 1.2) }
 }
 
 // MARK: - Professional slider

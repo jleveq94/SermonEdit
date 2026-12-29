@@ -375,9 +375,9 @@ struct WelcomeView: View {
             Spacer()
             VStack(spacing: 18) {
                 EmblemView()
-                    .frame(width: 118, height: 118)
+                    .frame(height: 112)
                     .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
-                Wordmark(size: 46)
+                Wordmark(size: 60)
                 Text("Polish every sermon, every week")
                     .font(Brand.sans(15))
                     .tracking(0.6)
