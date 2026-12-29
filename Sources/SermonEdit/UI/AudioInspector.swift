@@ -41,7 +41,7 @@ struct AudioInspector: View {
             .padding(14)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 1) }
 
-            InspectorSection("Source", icon: "cable.connector", isModified: audio.channelMode != .stereo, onReset: {
+            InspectorSection("Source", icon: "cable.connector", isOn: $model.project.sections.source, isModified: audio.channelMode != .stereo, onReset: {
                 model.project.audio.channelMode = .stereo
             }) {
                 PickerRow(title: "Channels", selection: a.channelMode, items: ChannelMode.allCases,
@@ -49,7 +49,7 @@ struct AudioInspector: View {
                 HelpText("If the soundboard feed is only in one ear, choose that side so the sermon plays in both speakers.")
             }
 
-            InspectorSection("Clean Up", icon: "sparkles",
+            InspectorSection("Clean Up", icon: "sparkles", isOn: $model.project.sections.cleanup,
                              isModified: audio.noiseReduction > 0 || audio.deReverb > 0 || audio.voiceIsolationAmount > 0
                                  || audio.gateEnabled || !audio.lowCutEnabled,
                              onReset: {
@@ -86,7 +86,7 @@ struct AudioInspector: View {
                 }
             }
 
-            InspectorSection("Tone", icon: "slider.vertical.3", isModified: toneChanged, onReset: {
+            InspectorSection("Tone", icon: "slider.vertical.3", isOn: $model.project.sections.tone, isModified: toneChanged, onReset: {
                 AudioPreset.all[0].apply(&model.project.audio)
             }) {
                 HStack {
@@ -117,7 +117,7 @@ struct AudioInspector: View {
                              format: { String(format: "%+.1f dB", $0) }, help: "Crispness. Too much makes ‘s’ sounds harsh.")
             }
 
-            InspectorSection("Dynamics", icon: "waveform.path",
+            InspectorSection("Dynamics", icon: "waveform.path", isOn: $model.project.sections.dynamics,
                              isModified: !audio.levelerEnabled || audio.levelerAmount != 0.5 || !audio.limiterEnabled
                                  || audio.limiterGain != 0 || audio.limiterCeiling != -1,
                              onReset: {
@@ -152,7 +152,7 @@ struct AudioInspector: View {
                              help: "Only changes how loud it plays on your speakers while editing. It does not change the export or the meters.")
             }
 
-            InspectorSection("Plugins", icon: "puzzlepiece.extension", isModified: !audio.plugins.isEmpty) {
+            InspectorSection("Plugins", icon: "puzzlepiece.extension", isOn: $model.project.sections.plugins, isModified: !audio.plugins.isEmpty) {
                 if audio.plugins.isEmpty {
                     HelpText("Add Waves or other Audio Unit plugins after the built-in tools. Choose the “Stereo” version of each plugin.")
                 }

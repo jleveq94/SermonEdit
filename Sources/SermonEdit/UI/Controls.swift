@@ -140,6 +140,9 @@ struct AdjustSlider: View {
 struct InspectorSection<Content: View>: View {
     let title: String
     let icon: String
+    /// On/off switch for the whole section (nil = no switch). Off keeps the
+    /// settings but doesn't apply them, to compare before and after.
+    var isOn: Binding<Bool>?
     var isModified: Bool
     var onReset: (() -> Void)?
     let content: Content
@@ -147,14 +150,17 @@ struct InspectorSection<Content: View>: View {
     @State var expanded = true
     @State var hovering = false
 
-    init(_ title: String, icon: String, isModified: Bool = false, onReset: (() -> Void)? = nil,
-         @ViewBuilder content: () -> Content) {
+    init(_ title: String, icon: String, isOn: Binding<Bool>? = nil, isModified: Bool = false,
+         onReset: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.icon = icon
+        self.isOn = isOn
         self.isModified = isModified
         self.onReset = onReset
         self.content = content()
     }
+
+    private var enabled: Bool { isOn?.wrappedValue ?? true }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -166,14 +172,21 @@ struct InspectorSection<Content: View>: View {
                     .frame(width: 10)
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isModified ? Theme.accent : Theme.textDim)
+                    .foregroundStyle(isModified && enabled ? Theme.accent : Theme.textDim)
                     .frame(width: 16)
                 Text(title.uppercased())
                     .font(Theme.sectionTitle)
                     .tracking(1.6)
                     .foregroundStyle(hovering ? Theme.text : Theme.textDim)
-                if isModified {
+                    .strikethrough(!enabled, color: Theme.textFaint)
+                if isModified && enabled {
                     Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                }
+                if !enabled {
+                    Text("OFF")
+                        .font(Brand.sans(9, weight: .semibold))
+                        .tracking(1)
+                        .foregroundStyle(Theme.textFaint)
                 }
                 Spacer()
                 if let onReset, isModified {
@@ -182,6 +195,15 @@ struct InspectorSection<Content: View>: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textDim)
                         .opacity(hovering ? 1 : 0.0)
+                }
+                if let isOn {
+                    Toggle("", isOn: isOn)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .tint(Theme.accent)
+                        .help(enabled ? "Switch off \(title) to hear or see the result without it"
+                                      : "Switch \(title) back on")
                 }
             }
             .padding(.horizontal, 14)
@@ -194,6 +216,7 @@ struct InspectorSection<Content: View>: View {
                 VStack(alignment: .leading, spacing: 14) {
                     content
                 }
+                .opacity(enabled ? 1 : 0.45)
                 .padding(.horizontal, 14)
                 .padding(.top, 2)
                 .padding(.bottom, 16)

@@ -27,10 +27,28 @@ struct ContentView: View {
                     .help("SermonEdit")
             }
             ToolbarItem(placement: .navigation) {
-                Button {
-                    presentOpenPanel(model: model)
-                } label: { Label("Open", systemImage: "folder") }
-                .help("Open a recording (⌘O)")
+                Menu {
+                    Button("New Project from Video…") { presentNewProjectPanel(model: model) }
+                    Button("Open Project…") { presentOpenProjectPanel(model: model) }
+                    if !model.recentProjects.isEmpty {
+                        Divider()
+                        ForEach(model.recentProjects.prefix(6), id: \.self) { url in
+                            Button(url.deletingPathExtension().lastPathComponent) {
+                                Task { await model.openProject(at: url) }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Projects", systemImage: "folder")
+                }
+                .help("New project (⌘N), open a project (⌘O) or a recent one")
+            }
+            ToolbarItem(placement: .navigation) {
+                Button { model.save() } label: {
+                    Label("Save", systemImage: model.projectURL == nil ? "square.and.arrow.down" : "checkmark.circle")
+                }
+                .disabled(!model.hasVideo)
+                .help(model.projectURL == nil ? "Save as a project (⌘S)" : "Saved automatically to \(model.projectURL!.lastPathComponent) (⌘S)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -44,7 +62,7 @@ struct ContentView: View {
                 .help("Export the finished video and podcast audio")
             }
         }
-        .navigationTitle(model.sourceURL?.deletingPathExtension().lastPathComponent ?? "SermonEdit")
+        .navigationTitle(model.windowTitle)
         .sheet(isPresented: $showExport) { ExportSheet() }
         .sheet(isPresented: $model.showColorMatch) { ColorMatchWizard() }
         .alert("SermonEdit",
@@ -366,29 +384,40 @@ struct WelcomeView: View {
                     .foregroundStyle(Theme.textDim)
             }
 
-            VStack(spacing: 14) {
-                Image(systemName: "arrow.down.to.line.compact")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(dropHover ? Theme.accent : Theme.textFaint)
-                Text("Drop a recording here")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.textDim)
-                Button {
-                    presentOpenPanel(model: model)
-                } label: {
-                    Label("Open Video…", systemImage: "folder")
+            HStack(alignment: .top, spacing: 18) {
+                VStack(spacing: 14) {
+                    Image(systemName: "arrow.down.to.line.compact")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(dropHover ? Theme.accent : Theme.textFaint)
+                    Text("Drop a recording or project here")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.textDim)
+                    Button {
+                        presentNewProjectPanel(model: model)
+                    } label: {
+                        Label("New Project from Video…", systemImage: "plus.rectangle.on.folder")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    Button {
+                        presentOpenProjectPanel(model: model)
+                    } label: {
+                        Label("Open Project…", systemImage: "folder")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
+                .frame(width: 330, height: 230)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.panel))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
+                        .foregroundStyle(dropHover ? Theme.accent : Theme.hairlineStrong)
+                )
+                .onHover { dropHover = $0 }
+
+                RecentProjectsList()
+                    .frame(width: 330, height: 230)
             }
-            .frame(width: 460, height: 190)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.panel))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
-                    .foregroundStyle(dropHover ? Theme.accent : Theme.hairlineStrong)
-            )
-            .onHover { dropHover = $0 }
 
             HStack(spacing: 22) {
                 shortcut("Space", "Play / pause")
@@ -400,7 +429,7 @@ struct WelcomeView: View {
             .padding(.top, 4)
 
             Spacer()
-            Text("Edits are saved automatically. Save a Look once and every new sermon starts with it.")
+            Text("Each sermon is a project. Once saved, it saves itself as you work. Save a Look once and every new project starts with it.")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
                 .padding(.bottom, 18)
@@ -413,5 +442,73 @@ struct WelcomeView: View {
             KeyCap(key)
             Text(label).font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
         }
+    }
+}
+
+
+/// Recently opened projects, on the welcome screen.
+struct RecentProjectsList: View {
+    @EnvironmentObject var model: EditorModel
+    @State private var hovered: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("RECENT PROJECTS")
+                .font(Theme.sectionTitle)
+                .tracking(1.6)
+                .foregroundStyle(Theme.textDim)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            if model.recentProjects.isEmpty {
+                Spacer()
+                Text("Projects you save appear here.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textFaint)
+                    .frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(model.recentProjects, id: \.self) { url in
+                            Button {
+                                Task { await model.openProject(at: url) }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "film")
+                                        .foregroundStyle(Theme.accent)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(url.deletingPathExtension().lastPathComponent)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(Theme.text)
+                                            .lineLimit(1)
+                                        Text(modified(url))
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(Theme.textFaint)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(hovered == url ? Theme.raised : Color.clear)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovered = $0 ? url : (hovered == url ? nil : hovered) }
+                            .help(url.path)
+                        }
+                    }
+                }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.panel))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func modified(_ url: URL) -> String {
+        guard let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else {
+            return url.deletingLastPathComponent().lastPathComponent
+        }
+        return "Edited " + date.formatted(.relative(presentation: .named))
     }
 }

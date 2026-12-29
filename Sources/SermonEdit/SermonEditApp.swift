@@ -18,23 +18,62 @@ struct SermonEditApp: App {
                 .frame(minWidth: 1100, minHeight: 720)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
-                .onAppear { KeyboardShortcuts.install(model: model) }
+                .onAppear {
+                    KeyboardShortcuts.install(model: model)
+                    appDelegate.attach(model)
+                }
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Open Video…") { presentOpenPanel(model: model) }
+                Button("New Project from Video…") { presentNewProjectPanel(model: model) }
+                    .keyboardShortcut("n")
+                Button("Open Project…") { presentOpenProjectPanel(model: model) }
                     .keyboardShortcut("o")
+                Menu("Open Recent") {
+                    ForEach(model.recentProjects, id: \.self) { url in
+                        Button(url.deletingPathExtension().lastPathComponent) {
+                            Task { await model.openProject(at: url) }
+                        }
+                    }
+                    if !model.recentProjects.isEmpty { Divider() }
+                    Button("Clear Menu") { model.clearRecentProjects() }
+                        .disabled(model.recentProjects.isEmpty)
+                }
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Save") { model.saveNow() }
+                Button("Save") { model.save() }
                     .keyboardShortcut("s")
+                    .disabled(!model.hasVideo)
+                Button("Save As…") { model.saveAs() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(!model.hasVideo)
             }
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private weak var model: EditorModel?
+    /// Files opened before the window was ready (double-clicked to launch the app).
+    private var pending: [URL] = []
+
+    @MainActor
+    func attach(_ model: EditorModel) {
+        self.model = model
+        let urls = pending
+        pending = []
+        if let url = urls.last { Task { await model.open(url) } }
+    }
+
+    /// Double-clicking a .sermonedit project (or dropping a video on the Dock icon).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            guard let url = urls.last else { return }
+            if let model { Task { await model.open(url) } } else { pending.append(url) }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched straight from `swift run` (no app bundle).
         NSApp.setActivationPolicy(.regular)
@@ -47,14 +86,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
-func presentOpenPanel(model: EditorModel) {
+func presentNewProjectPanel(model: EditorModel) {
     let panel = NSOpenPanel()
+    panel.title = "New Project"
     panel.allowedContentTypes = [.movie, .audiovisualContent]
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = false
     panel.message = "Choose a sermon recording (for example from ProPresenter’s recordings folder)"
     if panel.runModal() == .OK, let url = panel.url {
-        Task { await model.open(url) }
+        Task { await model.newProject(fromVideo: url) }
+    }
+}
+
+@MainActor
+func presentOpenProjectPanel(model: EditorModel) {
+    let panel = NSOpenPanel()
+    panel.title = "Open Project"
+    panel.allowedContentTypes = [.sermonEditProject]
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = false
+    panel.directoryURL = model.projectURL?.deletingLastPathComponent() ?? ProjectFile.defaultFolder
+    panel.message = "Choose a SermonEdit project"
+    if panel.runModal() == .OK, let url = panel.url {
+        Task { await model.openProject(at: url) }
     }
 }
 

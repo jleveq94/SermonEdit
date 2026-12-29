@@ -377,3 +377,58 @@ final class AudioCleanupTests: XCTestCase {
         XCTAssertEqual(meter.shortTermLoudness ?? 0, meter.integratedLoudness ?? 1, accuracy: 0.2)
     }
 }
+
+final class ProjectFileTests: XCTestCase {
+    func testOldProjectWithoutSectionsOpensWithEverythingOn() throws {
+        let json = #"{"version":1,"sourcePath":"/tmp/a.mov","trimStart":2,"cuts":[],"grade":{"exposure":0.5},"audio":{"noiseReduction":0.4},"titles":[],"export":{}}"#
+        let p = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+        XCTAssertEqual(p.sourcePath, "/tmp/a.mov")
+        XCTAssertEqual(p.trimStart, 2)
+        XCTAssertNil(p.trimEnd)
+        XCTAssertEqual(p.grade.exposure, 0.5)
+        XCTAssertEqual(p.audio.noiseReduction, 0.4)
+        XCTAssertEqual(p.sections, SectionSwitches())
+    }
+
+    func testProjectRoundTrip() throws {
+        var p = Project()
+        p.sourcePath = "/Users/me/Movies/Sunday.mov"
+        p.trimEnd = 3600
+        p.grade.exposure = 0.3
+        p.sections.cleanup = false
+        p.sections.light = false
+        XCTAssertEqual(try JSONDecoder().decode(Project.self, from: JSONEncoder.pretty.encode(p)), p)
+    }
+
+    func testSwitchedOffSectionsAreNotApplied() {
+        var p = Project()
+        p.grade.exposure = 1; p.grade.temperature = 20; p.grade.lutPath = "/x.cube"
+        p.audio.noiseReduction = 0.5; p.audio.deReverb = 0.3; p.audio.lowCutEnabled = true
+        p.audio.presence = 4; p.audio.limiterGain = 6
+        p.sections.light = false
+        p.sections.lut = false
+        p.sections.cleanup = false
+        p.sections.dynamics = false
+        let g = p.effectiveGrade, a = p.effectiveAudio
+        XCTAssertEqual(g.exposure, 0)
+        XCTAssertEqual(g.temperature, 20, "Color is still on")
+        XCTAssertNil(g.lutPath)
+        XCTAssertEqual(a.noiseReduction, 0)
+        XCTAssertEqual(a.deReverb, 0)
+        XCTAssertFalse(a.lowCutEnabled)
+        XCTAssertEqual(a.presence, 4, "Tone is still on")
+        XCTAssertFalse(a.limiterEnabled)
+        XCTAssertEqual(a.limiterGain, 0)
+        // The settings themselves are kept for when the section is switched back on.
+        XCTAssertEqual(p.grade.exposure, 1)
+        XCTAssertEqual(p.audio.noiseReduction, 0.5)
+    }
+
+    func testAllOnMeansUnchanged() {
+        var p = Project()
+        p.grade.exposure = 0.7
+        p.audio.warmth = 2
+        XCTAssertEqual(p.effectiveGrade, p.grade)
+        XCTAssertEqual(p.effectiveAudio, p.audio)
+    }
+}

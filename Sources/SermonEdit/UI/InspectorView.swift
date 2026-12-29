@@ -117,13 +117,13 @@ struct PictureInspector: View {
                     .disabled(!(wbChanged || lightChanged || colorChanged || wheelsChanged || detailChanged))
             }
 
-            InspectorSection("Skin & White Balance", icon: "person.crop.circle", isModified: wbChanged, onReset: {
+            InspectorSection("Skin & White Balance", icon: "person.crop.circle", isOn: $model.project.sections.whiteBalance, isModified: wbChanged, onReset: {
                 model.resetWhiteBalance()
             }) {
                 WhiteBalanceControls()
             }
 
-            InspectorSection("Light", icon: "sun.max", isModified: lightChanged, onReset: {
+            InspectorSection("Light", icon: "sun.max", isOn: $model.project.sections.light, isModified: lightChanged, onReset: {
                 model.project.grade.exposure = 0; model.project.grade.brightness = 0
                 model.project.grade.contrast = 0; model.project.grade.highlights = 0
                 model.project.grade.shadows = 0; model.project.grade.blacks = 0
@@ -143,7 +143,7 @@ struct PictureInspector: View {
                              help: "Positive makes blacks deeper; negative lifts them for a softer look")
             }
 
-            InspectorSection("Color", icon: "thermometer.medium", isModified: colorChanged, onReset: {
+            InspectorSection("Color", icon: "thermometer.medium", isOn: $model.project.sections.color, isModified: colorChanged, onReset: {
                 model.project.grade.temperature = 0; model.project.grade.tint = 0
                 model.project.grade.saturation = 1; model.project.grade.vibrance = 0
             }) {
@@ -159,7 +159,7 @@ struct PictureInspector: View {
                              help: "Boosts dull colours more than skin tones")
             }
 
-            InspectorSection("Color Wheels", icon: "circle.circle", isModified: wheelsChanged, onReset: {
+            InspectorSection("Color Wheels", icon: "circle.circle", isOn: $model.project.sections.wheels, isModified: wheelsChanged, onReset: {
                 model.project.grade.lift = WheelValue()
                 model.project.grade.gamma = WheelValue()
                 model.project.grade.gain = WheelValue()
@@ -172,7 +172,7 @@ struct PictureInspector: View {
                 HelpText("Drag toward a colour to tint that range. The slider under each wheel brightens or darkens it. Double-click a wheel to centre it.")
             }
 
-            InspectorSection("Detail", icon: "camera.filters", isModified: detailChanged, onReset: {
+            InspectorSection("Detail", icon: "camera.filters", isOn: $model.project.sections.detail, isModified: detailChanged, onReset: {
                 model.project.grade.denoise = 0; model.project.grade.sharpen = 0
             }) {
                 AdjustSlider(title: "Noise Reduction", value: g.denoise, range: 0...1,
@@ -183,7 +183,7 @@ struct PictureInspector: View {
                 HelpText("Processing is 16-bit and exports are 10-bit, so brightening won't cause banding. If you lift exposure a lot, add a little noise reduction.")
             }
 
-            InspectorSection("LUT", icon: "cube", isModified: grade.lutPath != nil, onReset: {
+            InspectorSection("LUT", icon: "cube", isOn: $model.project.sections.lut, isModified: grade.lutPath != nil, onReset: {
                 model.project.grade.lutPath = nil
                 model.project.grade.lutIntensity = 1
             }) {

@@ -16,6 +16,9 @@ final class EditorModel: ObservableObject {
     @Published var project = Project() { didSet { projectDidChange(from: oldValue) } }
     @Published private(set) var info: SourceInfo?
     @Published private(set) var sourceURL: URL?
+    /// The project file being edited (nil = not saved as a project yet).
+    @Published private(set) var projectURL: URL?
+    @Published private(set) var recentProjects: [URL] = []
     @Published var currentTime: Double = 0
     @Published private(set) var isPlaying = false
     @Published var compareOriginal = false { didSet { pushRenderState() } }
@@ -67,6 +70,7 @@ final class EditorModel: ObservableObject {
         player.automaticallyWaitsToMinimizeStalling = false
         loadColorProfiles()
         refreshPresetNames()
+        loadRecentProjects()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.saveNow()
@@ -77,7 +81,46 @@ final class EditorModel: ObservableObject {
 
     // MARK: - Opening
 
+    /// Opens whatever was chosen or dropped: a project file, or a video (new project).
     func open(_ url: URL) async {
+        if url.pathExtension.lowercased() == ProjectFile.fileExtension {
+            await openProject(at: url)
+        } else {
+            await newProject(fromVideo: url)
+        }
+    }
+
+    /// Starts a new project from a recording, then asks where to save it.
+    func newProject(fromVideo url: URL) async {
+        saveNow()
+        let fresh = loadRecoveredProject(for: url) ?? newProject(for: url)
+        guard await load(video: url, project: fresh, projectFile: nil) else { return }
+        presentSaveAsPanel(suggestedName: url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// Opens a saved project file and its recording.
+    func openProject(at url: URL) async {
+        let p: Project
+        do {
+            p = try JSONDecoder().decode(Project.self, from: Data(contentsOf: url))
+        } catch {
+            alertMessage = "Could not open the project “\(url.deletingPathExtension().lastPathComponent)”: \(error.localizedDescription)"
+            forgetRecent(url)
+            return
+        }
+        saveNow()
+        var video = URL(fileURLWithPath: p.sourcePath)
+        if !FileManager.default.fileExists(atPath: video.path) {
+            // The recording was moved or renamed: ask where it is now.
+            guard let found = locateMissingVideo(named: video.lastPathComponent, project: url) else { return }
+            video = found
+        }
+        guard await load(video: video, project: p, projectFile: url) else { return }
+        noteRecent(url)
+        if video.path != p.sourcePath { saveNow() }      // remember the new location
+    }
+
+    private func load(video url: URL, project given: Project, projectFile: URL?) async -> Bool {
         pause()
         saveNow()
         PluginWindows.shared.closeAll()
@@ -93,12 +136,13 @@ final class EditorModel: ObservableObject {
             let info = try await SourceInfo.load(url: url)
             guard info.videoTrack != nil else {
                 alertMessage = "That file doesn’t contain any video."
-                return
+                return false
             }
             self.info = info
             sourceURL = url
+            projectURL = projectFile        // set before the new edits arrive, so autosave goes to the right file
 
-            var p = loadSavedProject(for: url) ?? newProject(for: url)
+            var p = given
             p.sourcePath = url.path
             suppressChangeHandling = true
             project = p
@@ -115,8 +159,10 @@ final class EditorModel: ObservableObject {
             await reconcilePlugins()
             audioTask = Task { await prepareAudio(info: info, url: url) }
             Task { await makeThumbnails(info: info) }
+            return true
         } catch {
             alertMessage = "Could not open the video: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -158,8 +204,8 @@ final class EditorModel: ObservableObject {
         }
         guard sourceURL == url else { return }
         do {
-            try audio.load(url: cacheURL, channelMode: project.audio.channelMode)
-            audio.apply(project.audio)
+            try audio.load(url: cacheURL, channelMode: project.effectiveAudio.channelMode)
+            audio.apply(project.effectiveAudio)
             extractedAudioURL = cacheURL
             rebuildAudioGraph()
             audioReady = true
@@ -192,18 +238,19 @@ final class EditorModel: ObservableObject {
 
     private func projectDidChange(from old: Project) {
         guard !suppressChangeHandling else { return }
-        if project.grade != old.grade || project.titles != old.titles {
+        if project.effectiveGrade != old.effectiveGrade || project.titles != old.titles {
             pushRenderState()
         }
-        if project.audio != old.audio {
-            audio.apply(project.audio)
+        if project.effectiveAudio != old.effectiveAudio {
+            let effective = project.effectiveAudio
+            audio.apply(effective)
             // A change to the sound starts a fresh loudness measurement
             // (listening volume and the guide's target don't change the sound).
-            var now = project.audio, before = old.audio
+            var now = effective, before = old.effectiveAudio
             now.previewGain = 0; before.previewGain = 0
             now.loudnessGuide = .web; before.loudnessGuide = .web
             if now != before { audio.loudness.reset() }
-            for slot in project.audio.plugins {
+            for slot in effective.plugins {
                 pluginUnits[slot.id]?.auAudioUnit.shouldBypassEffect = slot.bypassed
             }
         }
@@ -211,7 +258,7 @@ final class EditorModel: ObservableObject {
     }
 
     private func pushRenderState() {
-        if let err = renderer.update(grade: project.grade, titles: project.titles, bypassGrade: compareOriginal) {
+        if let err = renderer.update(grade: project.effectiveGrade, titles: project.titles, bypassGrade: compareOriginal) {
             alertMessage = "The LUT could not be loaded: \(err)"
             project.grade.lutPath = nil
         }
@@ -482,7 +529,7 @@ final class EditorModel: ObservableObject {
             pluginUnits[id] = nil
         }
         var failures: [String] = []
-        for slot in project.audio.plugins where pluginUnits[slot.id] == nil {
+        for slot in project.effectiveAudio.plugins where pluginUnits[slot.id] == nil {
             do {
                 let unit = try await PluginHost.instantiate(PluginHost.description(for: slot), name: slot.name,
                                                             state: slot.state, sampleRate: audio.sampleRate)
@@ -502,7 +549,7 @@ final class EditorModel: ObservableObject {
         let units = project.audio.plugins.compactMap { pluginUnits[$0.id] }
         do {
             try audio.rebuildGraph(plugins: units)
-            audio.apply(project.audio)
+            audio.apply(project.effectiveAudio)
         } catch {
             alertMessage = "Audio engine error: \(error.localizedDescription)"
         }
@@ -527,7 +574,10 @@ final class EditorModel: ObservableObject {
         pause()
         capturePluginStates()
         saveNow()
-        let project = self.project
+        // Export exactly what is seen and heard: switched-off sections are left out.
+        var project = self.project
+        project.grade = project.effectiveGrade
+        project.audio = project.effectiveAudio
         let renderer = self.renderer.snapshot()
         let extracted = extractedAudioURL
         let sampleRate = audio.sampleRate
@@ -626,21 +676,105 @@ final class EditorModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
+    /// Writes the project: to its project file, or (not saved as a project
+    /// yet) to a recovery copy, so nothing is ever lost.
     func saveNow() {
         guard let url = sourceURL else { return }
         capturePluginStates()
         do {
             let data = try JSONEncoder.pretty.encode(project)
-            try data.write(to: Self.projectDirectory.appendingPathComponent(Self.key(for: url) + ".json"), options: .atomic)
+            if let projectURL {
+                try data.write(to: projectURL, options: .atomic)
+            } else {
+                try data.write(to: Self.projectDirectory.appendingPathComponent(Self.key(for: url) + ".json"), options: .atomic)
+            }
         } catch {
-            NSLog("SermonEdit: could not save project: \(error)")
+            alertMessage = "Could not save the project: \(error.localizedDescription)"
         }
     }
 
-    private func loadSavedProject(for url: URL) -> Project? {
+    /// File ▸ Save: saves to the project file, asking where the first time.
+    func save() {
+        guard hasVideo else { return }
+        if projectURL == nil {
+            presentSaveAsPanel(suggestedName: sourceURL?.deletingPathExtension().lastPathComponent ?? "Sermon")
+        } else {
+            saveNow()
+        }
+    }
+
+    /// File ▸ Save As…: saves a copy under a new name and keeps working on it.
+    func saveAs() {
+        guard hasVideo else { return }
+        let name = projectURL?.deletingPathExtension().lastPathComponent
+            ?? sourceURL?.deletingPathExtension().lastPathComponent ?? "Sermon"
+        presentSaveAsPanel(suggestedName: name)
+    }
+
+    private func presentSaveAsPanel(suggestedName: String) {
+        let panel = NSSavePanel()
+        panel.title = "Save Project"
+        panel.message = "Save this sermon’s edits as a project, so you can open it again any time."
+        panel.allowedContentTypes = [.sermonEditProject]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.nameFieldStringValue = suggestedName + "." + ProjectFile.fileExtension
+        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? ProjectFile.defaultFolder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        projectURL = url
+        saveNow()
+        noteRecent(url)
+    }
+
+    private func locateMissingVideo(named name: String, project: URL) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "Find the Recording"
+        panel.message = "“\(project.deletingPathExtension().lastPathComponent)” uses “\(name)”, which has been moved or renamed. Please find it."
+        panel.allowedContentTypes = [.movie, .audiovisualContent]
+        panel.allowsMultipleSelection = false
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    /// Edits made before projects existed (or never saved as one) for this recording.
+    private func loadRecoveredProject(for url: URL) -> Project? {
         let file = Self.projectDirectory.appendingPathComponent(Self.key(for: url) + ".json")
         guard let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(Project.self, from: data)
+    }
+
+    // MARK: Recent projects
+
+    private static let recentKey = "recentProjects"
+
+    private func loadRecentProjects() {
+        let paths = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
+        recentProjects = paths.map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private func noteRecent(_ url: URL) {
+        var list = recentProjects.filter { $0.standardizedFileURL != url.standardizedFileURL }
+        list.insert(url, at: 0)
+        recentProjects = Array(list.prefix(10))
+        UserDefaults.standard.set(recentProjects.map(\.path), forKey: Self.recentKey)
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+    }
+
+    private func forgetRecent(_ url: URL) {
+        recentProjects.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
+        UserDefaults.standard.set(recentProjects.map(\.path), forKey: Self.recentKey)
+    }
+
+    func clearRecentProjects() {
+        recentProjects = []
+        UserDefaults.standard.removeObject(forKey: Self.recentKey)
+    }
+
+    /// Window title: the project name, or the recording's name until it is saved.
+    var windowTitle: String {
+        if let projectURL { return projectURL.deletingPathExtension().lastPathComponent }
+        if let sourceURL { return sourceURL.deletingPathExtension().lastPathComponent + " — not saved as a project" }
+        return "SermonEdit"
     }
 
     // MARK: - Storage locations

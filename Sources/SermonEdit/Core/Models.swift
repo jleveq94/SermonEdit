@@ -385,6 +385,97 @@ struct Project: Codable, Equatable {
     var audio = AudioSettings()
     var titles: [TitleOverlay] = []
     var export = ExportSettings()
+    /// Which Picture and Audio sections are switched on (for before/after).
+    var sections = SectionSwitches()
+}
+
+extension Project {
+    /// Tolerant decoding: anything missing from an older project file falls
+    /// back to its default instead of failing to open.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func d<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        version = d(.version, version)
+        sourcePath = d(.sourcePath, sourcePath)
+        trimStart = d(.trimStart, trimStart)
+        trimEnd = (try? c.decodeIfPresent(Double.self, forKey: .trimEnd)) ?? nil
+        cuts = d(.cuts, cuts)
+        grade = d(.grade, grade)
+        audio = d(.audio, audio)
+        titles = d(.titles, titles)
+        export = d(.export, export)
+        sections = d(.sections, sections)
+    }
+
+    /// The picture settings actually applied: switched-off sections count as untouched.
+    var effectiveGrade: VideoGrade {
+        var g = grade
+        let n = VideoGrade(), s = sections
+        if !s.whiteBalance { g.whiteBalance = n.whiteBalance }
+        if !s.light {
+            g.exposure = n.exposure; g.brightness = n.brightness; g.contrast = n.contrast
+            g.highlights = n.highlights; g.shadows = n.shadows; g.blacks = n.blacks
+        }
+        if !s.color {
+            g.temperature = n.temperature; g.tint = n.tint; g.saturation = n.saturation; g.vibrance = n.vibrance
+        }
+        if !s.wheels { g.lift = n.lift; g.gamma = n.gamma; g.gain = n.gain }
+        if !s.detail { g.denoise = n.denoise; g.sharpen = n.sharpen }
+        if !s.lut { g.lutPath = nil }
+        return g
+    }
+
+    /// The sound settings actually applied: switched-off sections pass the audio untouched.
+    var effectiveAudio: AudioSettings {
+        var a = audio
+        let s = sections
+        if !s.source { a.channelMode = .stereo }
+        if !s.cleanup {
+            a.lowCutEnabled = false
+            a.noiseReduction = 0; a.deReverb = 0
+            a.voiceIsolationAmount = 0; a.voiceIsolation = false
+            a.gateEnabled = false
+        }
+        if !s.tone { a.warmth = 0; a.mudCut = 0; a.presence = 0; a.air = 0 }
+        if !s.dynamics { a.levelerEnabled = false; a.limiterEnabled = false; a.limiterGain = 0 }
+        if !s.plugins { for i in a.plugins.indices { a.plugins[i].bypassed = true } }
+        return a
+    }
+}
+
+/// On/off switch for each Picture and Audio section. A switched-off section
+/// keeps its settings; it just isn't applied, in the preview or the export.
+struct SectionSwitches: Codable, Equatable {
+    // Picture
+    var whiteBalance = true
+    var light = true
+    var color = true
+    var wheels = true
+    var detail = true
+    var lut = true
+    // Audio
+    var source = true
+    var cleanup = true
+    var tone = true
+    var dynamics = true
+    var plugins = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func d(_ key: CodingKeys, _ fallback: Bool) -> Bool {
+            (try? c.decodeIfPresent(Bool.self, forKey: key)) ?? fallback
+        }
+        whiteBalance = d(.whiteBalance, whiteBalance); light = d(.light, light); color = d(.color, color)
+        wheels = d(.wheels, wheels); detail = d(.detail, detail); lut = d(.lut, lut)
+        source = d(.source, source); cleanup = d(.cleanup, cleanup); tone = d(.tone, tone)
+        dynamics = d(.dynamics, dynamics); plugins = d(.plugins, plugins)
+    }
 }
 
 /// Look + sound that can be saved and re-applied every week.
