@@ -155,7 +155,8 @@ The logo and colours come from the "SermonEdit Logo Design" Figma file:
 - **Colours:** Chapel Green #203F37, Warm Gold #E8BD78, Parchment #F7F3E9 and Editor Ink #141E1B. The editor uses dark green panels with warm cream text and gold highlights.
 - **Neutral picture surround:** the area right around the video stays neutral grey on purpose, because a coloured surround changes how skin tones look.
 - **Type:** Cormorant Garamond SemiBold for the wordmark and headings ("Sermon" upright, "*Edit*" in italic). Everything else uses the Mac system font.
-- **Regenerating the icon:** `node scripts/make-icon.js` (needs Playwright) writes `Resources/AppIcon.png` and `Branding/`, then `python3 scripts/make-icns.py` (needs Pillow) makes `Resources/AppIcon.icns`.
+- **Bitfocus Companion buttons:** 72 × 72 button images (Play, In, Out, Mark, Cut, Export) in the brand colours are in `Branding/companion/`. In Companion, edit a button and choose the PNG as its image; set the button's actions in Companion as usual.
+- **Regenerating the icon:** `node scripts/make-icon.js` (needs Playwright) writes `Resources/AppIcon.png` and everything in `Branding/`, then `python3 scripts/make-icns.py` (needs Pillow) makes `Resources/AppIcon.icns`.
 
 The fonts are bundled in `Resources/Fonts` under the SIL Open Font License (license files included).
 

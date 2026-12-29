@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SermonEdit brand files, from the Figma "SermonEdit Logo Design" file:
 // a gold steeple whose door is a playhead, on Chapel Green.
-// Writes Branding/*.svg, Branding/*.png and Resources/AppIcon.png.
+// Writes Branding/*.svg, Branding/*.png, Branding/companion/ (button images)
+// and Resources/AppIcon.png.
 // Requires Playwright (npm i -g playwright). Then: python3 scripts/make-icns.py
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -25,6 +26,20 @@ const files = {
   'sermonedit-steeple-cream.svg': svg(196, 196, mark(CREAM), '182 0 196 196'),
 };
 
+// Bitfocus Companion button images (72 x 72), as in the Figma file.
+const keys = [
+  { label: 'Play / pause', text: 'PLAY', glyph: 'M16 11v22l14-11z M35 11v22', bg: '#203f37', fg: '#fff6e8' },
+  { label: 'Mark in', text: 'IN', glyph: 'M23 10h-7v25h7m1-13h14m-5-5 5 5-5 5', bg: '#334d46', fg: '#fff6e8' },
+  { label: 'Mark out', text: 'OUT', glyph: 'M28 10h7v25h-7m-13-13h13m-5-5 5 5-5 5', bg: '#334d46', fg: '#fff6e8' },
+  { label: 'Add marker', text: 'MARK', glyph: 'M17 10h17v25l-8.5-6-8.5 6z', bg: '#4d3c2d', fg: '#ffe1aa' },
+  { label: 'Add a cut', text: 'CUT', glyph: 'M16 12l20 22m0-22L16 34m-2-2a4 4 0 1 0 8 0 4 4 0 0 0-8 0m16 0a4 4 0 1 0 8 0 4 4 0 0 0-8 0', bg: '#4d3c2d', fg: '#ffe1aa' },
+  { label: 'Export clip', text: 'EXPORT', glyph: 'M26 30V9m-8 8 8-8 8 8m-19 7v12h22V24', bg: '#e8bd78', fg: '#20342b' },
+];
+const keyFile = k => svg(72, 72,
+  `<rect width="72" height="72" fill="${k.bg}"/>` +
+  `<path transform="translate(10 5)" d="${k.glyph}" fill="none" stroke="${k.fg}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` +
+  `<text x="36" y="59" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="11" font-weight="700" fill="${k.fg}">${k.text}</text>`);
+
 (async () => {
   const dir = path.join(ROOT, 'Branding');
   fs.mkdirSync(dir, { recursive: true });
@@ -39,6 +54,18 @@ const files = {
   };
   await render(files['sermonedit-macos-icon.svg'], 1024, path.join(ROOT, 'Resources', 'AppIcon.png'));
   await render(files['sermonedit-macos-icon.svg'], 1024, path.join(dir, 'sermonedit-macos-1024.png'));
+  const kdir = path.join(dir, 'companion');
+  fs.mkdirSync(kdir, { recursive: true });
+  for (const k of keys) {
+    const name = `sermonedit-${k.text.toLowerCase()}`;
+    fs.writeFileSync(path.join(kdir, `${name}.svg`), keyFile(k));
+    await render(keyFile(k), 72, path.join(kdir, `${name}-72.png`));
+  }
+  fs.writeFileSync(path.join(kdir, 'README.txt'),
+    'SermonEdit button images for Bitfocus Companion (72 x 72 PNG).\n' +
+    'In Companion, edit a button and choose the PNG as its image.\n\n' +
+    keys.map(k => `${k.text}: ${k.label}`).join('\n') +
+    '\n\nThese are artwork only: set each button\'s actions in Companion.\n');
   for (const c of ['gold', 'green', 'cream'])
     await render(files[`sermonedit-steeple-${c}.svg`], 1024, path.join(dir, `sermonedit-steeple-${c}-1024.png`));
   await browser.close();
