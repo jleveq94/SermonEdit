@@ -1,21 +1,28 @@
 name: Build
 
+# One Mac build per change: every push to a work branch is built and tested.
+# Main isn't built again (it only receives commits that already passed), and a
+# release reuses the DMG from the tested build of its commit, so publishing
+# doesn't wait for a Mac. If there's no matching tested DMG, the release builds
+# one on a Mac instead.
+
 on:
   push:
-    branches: ["**"]
+    branches-ignore: [main]
   pull_request:
-  # Every time a release is published on GitHub, build its DMG and attach it.
+  # Every time a release is published on GitHub, attach its DMG.
   release:
     types: [published]
   # Run by hand (Actions → Build → Run workflow) to add a DMG to an existing release.
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach the DMG to (for example v1.0.0)"
+        description: "Release tag to attach the DMG to (for example v1.0.0)"
         required: true
 
 permissions:
   contents: write   # to attach the DMG to the release
+  actions: read     # to find the tested DMG
 
 jobs:
   build:
@@ -34,8 +41,47 @@ jobs:
           name: SermonEdit-dmg
           path: build/SermonEdit-*.dmg
 
-  release:
+  # Fast path (Linux, no Mac queue): attach the DMG already built and tested for this commit.
+  reuse:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      attached: ${{ steps.find.outputs.attached }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Find and attach the tested DMG
+        id: find
+        run: |
+          VERSION="${TAG#v}"
+          SHA="$(git rev-parse HEAD)"
+          echo "Looking for a tested SermonEdit-$VERSION.dmg built from $SHA"
+          RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&status=success&per_page=30" \
+                  --jq '.workflow_runs[] | select(.event == "push" or .event == "pull_request") | .id')"
+          for RUN in $RUNS; do
+            rm -rf found && mkdir found
+            if gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name SermonEdit-dmg --dir found 2>/dev/null \
+               && [ -f "found/SermonEdit-$VERSION.dmg" ]; then
+              gh release upload "$TAG" "found/SermonEdit-$VERSION.dmg" --clobber --repo "$GITHUB_REPOSITORY"
+              echo "Attached SermonEdit-$VERSION.dmg from tested run $RUN"
+              echo "attached=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No tested DMG with version $VERSION for this commit (is Resources/Info.plist set to $VERSION?). Building on a Mac instead."
+          echo "attached=false" >> "$GITHUB_OUTPUT"
+      - name: Add the standard install notes to the release
+        if: steps.find.outputs.attached == 'true'
+        run: ./scripts/release-notes.sh "$TAG"
+
+  # Fallback: build, test and attach on a Mac.
+  release:
+    needs: reuse
+    if: needs.reuse.outputs.attached != 'true'
     runs-on: macos-15
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -57,11 +103,4 @@ jobs:
       - name: Attach the DMG to the release
         run: gh release upload "$TAG" build/SermonEdit-*.dmg --clobber --repo "$GITHUB_REPOSITORY"
       - name: Add the standard install notes to the release
-        run: |
-          VERSION="${TAG#v}"
-          BODY="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
-          if ! printf '%s' "$BODY" | grep -q "^## Install"; then
-            printf '%s\n\n' "$BODY" > notes.md
-            sed "s/{{VERSION}}/$VERSION/g" Distribution/release-notes-footer.md >> notes.md
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-          fi
+        run: ./scripts/release-notes.sh "$TAG"
