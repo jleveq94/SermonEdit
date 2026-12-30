@@ -44,6 +44,8 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 
 **Before/after:** every Picture and Audio section has an on/off switch in its header. Off keeps the settings but skips them, in the preview and the export, so you can hear or see the difference instantly.
 
+**Updates:** SermonEdit checks GitHub once a day for a newer release. **SermonEdit ▸ Settings…** (⌘,) or **Check for Updates…** shows your version and the latest one, with a **Download Update** button that downloads the new DMG straight from the release. You can turn off the automatic check there.
+
 **Looks:** Save a **Look** (picture and sound, including plugin settings) and choose **Use for all new sermons**, and every new recording starts already corrected.
 
 ## Why brightening won't make it pixelated
@@ -85,6 +87,8 @@ Alternatively, if you have Xcode installed, open `Package.swift` in Xcode and pr
 ```
 
 This builds the app and creates `build/SermonEdit-<version>.dmg`, named after the version in `Resources/Info.plist` (`CFBundleShortVersionString`).
+
+Next to the app, the DMG holds a **Read Me** for users (`Distribution/Read Me.txt`), the **Companion Buttons**, the **Logos** and the **Licenses**.
 
 **Releases build their own DMG.** Publish a release on GitHub with a tag like `v1.1.0` and GitHub Actions builds the app at that tag, sets its version to 1.1.0, and attaches `SermonEdit-1.1.0.dmg` to the release after a few minutes. To add a DMG to an existing release, open **Actions → Build → Run workflow** and enter its tag.
 

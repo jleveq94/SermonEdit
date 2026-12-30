@@ -432,3 +432,38 @@ final class ProjectFileTests: XCTestCase {
         XCTAssertEqual(p.effectiveAudio, p.audio)
     }
 }
+
+final class UpdateCheckerTests: XCTestCase {
+    func testVersionComparison() {
+        XCTAssertTrue(UpdateChecker.isNewer("1.0.4", than: "1.0.3"))
+        XCTAssertTrue(UpdateChecker.isNewer("1.0.10", than: "1.0.9"))
+        XCTAssertTrue(UpdateChecker.isNewer("v1.1", than: "1.0.9"))
+        XCTAssertTrue(UpdateChecker.isNewer("2.0.0", than: "1.9.9"))
+        XCTAssertFalse(UpdateChecker.isNewer("1.0.3", than: "1.0.3"))
+        XCTAssertFalse(UpdateChecker.isNewer("1.0", than: "1.0.0"))
+        XCTAssertFalse(UpdateChecker.isNewer("1.0.2", than: "1.0.3"))
+    }
+
+    func testParsesGitHubRelease() throws {
+        let json = #"""
+        {"tag_name":"v1.0.3","name":"SermonEdit 1.0.3","body":"## What's new\n- Projects",
+         "html_url":"https://github.com/jleveq94/SermonEdit/releases/tag/v1.0.3",
+         "published_at":"2026-12-29T20:00:42Z",
+         "assets":[{"name":"notes.txt","browser_download_url":"https://example.com/notes.txt"},
+                   {"name":"SermonEdit-1.0.3.dmg","browser_download_url":"https://github.com/jleveq94/SermonEdit/releases/download/v1.0.3/SermonEdit-1.0.3.dmg"}]}
+        """#
+        let r = try UpdateChecker.parse(Data(json.utf8))
+        XCTAssertEqual(r.version, "1.0.3")
+        XCTAssertEqual(r.dmgName, "SermonEdit-1.0.3.dmg")
+        XCTAssertEqual(r.dmgURL?.lastPathComponent, "SermonEdit-1.0.3.dmg")
+        XCTAssertNotNil(r.published)
+    }
+
+    func testReleaseWithoutDMGFallsBackToPage() throws {
+        let json = #"{"tag_name":"v2.0","name":null,"body":null,"html_url":"https://github.com/x/y/releases/tag/v2.0","published_at":null,"assets":[]}"#
+        let r = try UpdateChecker.parse(Data(json.utf8))
+        XCTAssertEqual(r.version, "2.0")
+        XCTAssertNil(r.dmgURL)
+        XCTAssertEqual(r.name, "SermonEdit 2.0")
+    }
+}

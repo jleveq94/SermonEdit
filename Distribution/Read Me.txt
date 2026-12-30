@@ -1,0 +1,116 @@
+SermonEdit
+Polish every sermon, every week.
+
+A simple Mac app for finishing recorded sermons: fix the picture, make the
+voice sound professional, trim the ends, cut out sections, add titles, and
+export for YouTube and podcasts.
+
+Needs an Apple Silicon Mac (M1 or newer) with macOS 14 Sonoma or later.
+
+
+INSTALLING
+----------
+1. Drag SermonEdit onto the Applications folder in this window.
+2. The first time only: open Applications, right-click SermonEdit and choose
+   Open, then click Open again. (The app isn't from the App Store, so macOS
+   asks once.)
+
+Updating: download the new DMG and drag SermonEdit to Applications again,
+choosing Replace. Your projects, Looks and settings are kept.
+
+SermonEdit checks for new versions once a day. To check yourself, choose
+SermonEdit > Check for Updates… (or SermonEdit > Settings…).
+
+
+WEEKLY WORKFLOW
+---------------
+1. File > New Project from Video (Cmd-N) and choose the ProPresenter
+   recording, or drag it onto the window. Name and save the project.
+2. Press Space to play. Press I where the sermon starts and O where it ends.
+3. To remove a section, press X at its start and X again at its end.
+4. Picture tab: click Auto Light, then fine-tune. Pick Skin Tone and click
+   the speaker's face to fix the colour.
+5. Audio tab: choose a tone preset, and set Noise Reduction and De-Reverb.
+   The loudness guide in Dynamics shows when the level is right for YouTube.
+6. Titles tab: add a lower third with the sermon title and speaker.
+7. Click Export, choose YouTube / Web, and tick "Also export an audio file"
+   to get an MP3 for the podcast at the same time.
+
+After the first week, save your settings as a Look and click "Use for all
+new sermons". Every new project then starts already corrected.
+
+
+PROJECTS
+--------
+Each sermon is a project file (.sermonedit), kept in Documents >
+SermonEdit Projects unless you choose somewhere else. Use File > Open
+Project (Cmd-O) or Open Recent to switch between recordings. Once saved, a
+project saves itself as you work. Double-click a project in Finder to open
+it.
+
+A project stores your edits and where the recording is, not a copy of the
+video, so keep the recording where it is. If you move it, SermonEdit asks
+where it went.
+
+
+BEFORE AND AFTER
+----------------
+Every section in the Picture and Audio tabs has an on/off switch in its
+header. Switch a section off to see or hear the result without it; its
+settings are kept. Hold Compare (or press C) to see the original picture.
+
+
+KEYBOARD SHORTCUTS
+------------------
+Space            Play / pause
+Left / Right     Step one frame (with Shift: one second)
+J / K / L        Back 5 seconds / pause / forward 5 seconds
+I / O            Set the start / end at the playhead
+X                Mark the start, then the end, of a section to cut
+C                Compare with the original
+Cmd-N / Cmd-O    New project from video / open project
+Cmd-S            Save (Shift-Cmd-S: Save As)
+
+
+WAVES AND OTHER PLUGINS
+-----------------------
+1. In Waves Central, install your plugins in the AU (Audio Unit) format and
+   make sure they're licensed on this Mac.
+2. In SermonEdit, go to Audio > Plugins > Add Plugin…, search for "Waves"
+   and pick the Stereo version of a plugin.
+3. Click Edit to open the plugin's own window.
+
+Plugins run after the built-in clean-up and tone tools, before the final
+limiter.
+
+
+BITFOCUS COMPANION
+------------------
+The "Companion Buttons" folder has 72 x 72 button images (Play, In, Out,
+Mark, Cut, Export) in the SermonEdit colours. In Companion, edit a button
+and choose the PNG as its image. The images are artwork only: set each
+button's actions in Companion.
+
+
+GETTING THE BEST QUALITY
+------------------------
+- Record in ProPresenter at the highest quality: ProRes 422, or H.264/HEVC at
+  30 Mbps or more for 1080p. A low recording bitrate causes blocky dark areas
+  that no editor can fully undo.
+- Expose the camera correctly in the room. Brightening by more than about
+  +1 stop shows noise; use Picture > Detail > Noise Reduction if you do.
+- Use a soundboard mix made for the stream (an aux or matrix send), not the
+  house mix.
+- If the voice is only in one ear, fix it in Audio > Source.
+- Keep the original recordings until the edited version is uploaded.
+  SermonEdit never changes the original file.
+
+
+MORE
+----
+Full guide and source code: https://github.com/jleveq94/SermonEdit
+Latest version:             https://github.com/jleveq94/SermonEdit/releases/latest
+
+The "Logos" folder has the SermonEdit icon and logo (SVG and PNG). The
+"Licenses" folder has the licences for the MP3 encoder (LAME, LGPL) and the
+fonts (Cormorant Garamond, SIL Open Font License) included in the app.

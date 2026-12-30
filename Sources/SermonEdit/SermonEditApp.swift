@@ -22,9 +22,13 @@ struct SermonEditApp: App {
                     KeyboardShortcuts.install(model: model)
                     appDelegate.attach(model)
                 }
+                .task { await UpdateChecker.shared.checkAtLaunchIfDue() }
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { openSettings() }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Project from Video…") { presentNewProjectPanel(model: model) }
                     .keyboardShortcut("n")
@@ -41,6 +45,10 @@ struct SermonEditApp: App {
                         .disabled(model.recentProjects.isEmpty)
                 }
             }
+            CommandGroup(replacing: .help) {
+                Button("SermonEdit Help") { NSWorkspace.shared.open(URL(string: "https://github.com/\(UpdateChecker.repository)#readme")!) }
+                Button("Release Notes") { UpdateChecker.shared.openReleasePage() }
+            }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { model.save() }
                     .keyboardShortcut("s")
@@ -50,6 +58,16 @@ struct SermonEditApp: App {
                     .disabled(!model.hasVideo)
             }
         }
+
+        Settings {
+            SettingsView()
+        }
+    }
+
+    /// Opens SermonEdit ▸ Settings… (the Updates section).
+    private func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
     }
 }
 
