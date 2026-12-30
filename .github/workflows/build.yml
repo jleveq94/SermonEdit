@@ -56,3 +56,12 @@ jobs:
         run: ./scripts/make-dmg.sh
       - name: Attach the DMG to the release
         run: gh release upload "$TAG" build/SermonEdit-*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Add the standard install notes to the release
+        run: |
+          VERSION="${TAG#v}"
+          BODY="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          if ! printf '%s' "$BODY" | grep -q "^## Install"; then
+            printf '%s\n\n' "$BODY" > notes.md
+            sed "s/{{VERSION}}/$VERSION/g" Distribution/release-notes-footer.md >> notes.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          fi

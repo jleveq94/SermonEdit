@@ -90,7 +90,14 @@ This builds the app and creates `build/SermonEdit-<version>.dmg`, named after th
 
 Next to the app, the DMG holds a **Read Me** for users (`Distribution/Read Me.txt`), the **Companion Buttons**, the **Logos** and the **Licenses**.
 
-**Releases build their own DMG.** Publish a release on GitHub with a tag like `v1.1.0` and GitHub Actions builds the app at that tag, sets its version to 1.1.0, and attaches `SermonEdit-1.1.0.dmg` to the release after a few minutes. To add a DMG to an existing release, open **Actions → Build → Run workflow** and enter its tag.
+**Every release is built the same way.** Publish a release on GitHub with a tag like `v1.1.0` (bump `CFBundleShortVersionString` in `Resources/Info.plist` to match, so local builds report the same version). GitHub Actions then:
+
+1. Builds the app at that tag, with its version set to 1.1.0, and runs the tests.
+2. Makes `SermonEdit-1.1.0.dmg` with the app, the Read Me (`Distribution/Read Me.txt`), the Companion Buttons, the Logos and the Licenses. The build stops if any of them is missing.
+3. Attaches the DMG to the release, which is where **Check for Updates** in the app finds it.
+4. Adds the standard install and update instructions (`Distribution/release-notes-footer.md`) to the release notes, unless they already have an `## Install` section.
+
+This takes about 10 minutes. To redo it for an existing release, open **Actions → Build → Run workflow** and enter its tag.
 
 The app is signed ad-hoc (no Apple Developer ID), so on another Mac the first launch needs a right-click on SermonEdit → **Open** → **Open**.
 
