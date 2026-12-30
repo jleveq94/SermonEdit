@@ -40,6 +40,13 @@ After the first week, save your settings as a Look and click "Use for all
 new sermons". Every new project then starts already corrected.
 
 
+OUTRO LOGO
+----------
+Drop your church logo (a PNG with a transparent background, or a JPG) on the
+timeline and it plays after the sermon as an outro, with a slow zoom in or
+out. Adjust it in the Outro tab. It's saved in Saved Outros: each week, drag
+it onto the timeline, or star it to add it to every new sermon automatically.
+
 PROJECTS
 --------
 Each sermon is a project file (.sermonedit), kept in Documents >

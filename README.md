@@ -34,6 +34,12 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 - Lower-third and centered titles that fade in and out
 - Zoomable timeline with thumbnails
 
+**Outro bumper**
+- Drop a logo (a PNG with a transparent background, or a JPG) on the timeline and it's added as an outro after the sermon's End point: the logo on Black, White, Chapel Green or Parchment, fading in from black and out to black, with an optional **slow zoom in or out**.
+- Set the length, zoom amount, logo size, background and fades in the **Outro** tab. It plays in the preview after the End point, and scrubbing past the end of the recording shows it.
+- Every logo you add is kept in **Saved Outros**. Each week, drag one onto the timeline (or click **Add**), or star one to add it to every new sermon automatically.
+- It's part of the video export only; the audio-only podcast file doesn't include it.
+
 **Export**
 - **Resolution:** same as the recording, or scaled down to 1440p, 1080p, 720p or 540p (a sharp Lanczos filter, and never scaled up). Titles scale with it.
 - **Small file quality** for YouTube and the web: about 3.4 Mbps for 1080p at 30 fps (about 1.6 GB an hour, a third of High). YouTube re-compresses every upload, so it looks the same there and uploads much faster. 50/60 fps recordings can be halved to 25/30 fps.

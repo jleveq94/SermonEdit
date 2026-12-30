@@ -521,3 +521,53 @@ final class ExportSizeTests: XCTestCase {
         XCTAssertEqual(ExportSettings().resolution, .hd1080)
     }
 }
+
+final class OutroTests: XCTestCase {
+    func testFadesInAndOutFromBlack() {
+        var b = OutroBumper(name: "Logo", imagePath: "/x.png")
+        b.duration = 6; b.fadeIn = 1; b.fadeOut = 1.5
+        XCTAssertEqual(b.frame(at: 0).opacity, 0, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 0.5).opacity, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 3).opacity, 1, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 6).opacity, 0, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 5.25).opacity, 0.5, accuracy: 1e-9)
+    }
+
+    func testSlowZoomInAndOut() {
+        var b = OutroBumper()
+        b.duration = 8; b.zoomAmount = 0.2
+        b.zoom = .zoomIn
+        XCTAssertEqual(b.frame(at: 0).scale, 1, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 4).scale, 1.1, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 8).scale, 1.2, accuracy: 1e-9)
+        // Always moving in one direction.
+        var last = 0.0
+        for i in 0...80 { let s = b.frame(at: Double(i) / 10).scale; XCTAssertGreaterThanOrEqual(s, last); last = s }
+        b.zoom = .zoomOut
+        XCTAssertEqual(b.frame(at: 0).scale, 1.2, accuracy: 1e-9)
+        XCTAssertEqual(b.frame(at: 8).scale, 1, accuracy: 1e-9)
+        b.zoom = .none
+        XCTAssertEqual(b.frame(at: 3).scale, 1, accuracy: 1e-9)
+    }
+
+    func testLogoFitsAndIsCentred() {
+        let frame = CGSize(width: 1920, height: 1080)
+        let wide = OutroBumper.logoRect(imageSize: CGSize(width: 4000, height: 1000), in: frame, logoSize: 0.5)
+        XCTAssertEqual(wide.width, 1536, accuracy: 0.01, "limited by 80% of the width")
+        XCTAssertEqual(wide.midX, 960, accuracy: 0.01)
+        XCTAssertEqual(wide.midY, 540, accuracy: 0.01)
+        let square = OutroBumper.logoRect(imageSize: CGSize(width: 500, height: 500), in: frame, logoSize: 0.5)
+        XCTAssertEqual(square.height, 540, accuracy: 0.01)
+    }
+
+    func testProjectsWithAndWithoutOutro() throws {
+        var p = Project()
+        XCTAssertNil(p.outro)
+        p.outro = OutroBumper(name: "Church Logo", imagePath: "/Logos/logo.png")
+        p.outro?.zoom = .zoomOut
+        let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(back.outro, p.outro)
+        let old = try JSONDecoder().decode(Project.self, from: Data(#"{"sourcePath":"/a.mov"}"#.utf8))
+        XCTAssertNil(old.outro)
+    }
+}

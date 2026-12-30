@@ -491,6 +491,8 @@ struct Project: Codable, Equatable {
     var export = ExportSettings()
     /// Which Picture and Audio sections are switched on (for before/after).
     var sections = SectionSwitches()
+    /// Logo bumper added after the end of the sermon (video exports only).
+    var outro: OutroBumper?
 }
 
 extension Project {
@@ -512,6 +514,7 @@ extension Project {
         titles = d(.titles, titles)
         export = d(.export, export)
         sections = d(.sections, sections)
+        outro = (try? c.decodeIfPresent(OutroBumper.self, forKey: .outro)) ?? nil
     }
 
     /// The picture settings actually applied: switched-off sections count as untouched.

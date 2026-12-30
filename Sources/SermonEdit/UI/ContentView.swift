@@ -17,7 +17,11 @@ struct ContentView: View {
         .background(Theme.window)
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first else { return false }
-            Task { await model.open(url) }
+            if OutroLibrary.isImage(url), model.hasVideo {
+                model.addOutro(imageAt: url)       // a logo: add it as the outro
+            } else {
+                Task { await model.open(url) }
+            }
             return true
         }
         .toolbar {
@@ -113,6 +117,7 @@ struct ViewerArea: View {
         ZStack(alignment: .top) {
             Theme.viewerSurround     // neutral, so it doesn't tint how skin tones look
             PlayerView(player: model.player)
+                .overlay { OutroOverlay() }
                 .overlay { PickOverlay() }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairline, lineWidth: 1))
@@ -124,6 +129,8 @@ struct ViewerArea: View {
             HStack(spacing: 8) {
                 if let pick = model.colorPick {
                     PickBanner(target: pick)
+                } else if model.outroTime != nil {
+                    Badge(text: "OUTRO", icon: "play.rectangle.on.rectangle", color: Theme.accent, filled: true)
                 } else if model.compareOriginal {
                     Badge(text: "ORIGINAL", icon: "eye", color: Theme.accent, filled: true)
                 }

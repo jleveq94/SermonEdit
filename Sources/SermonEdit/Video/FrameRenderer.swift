@@ -157,6 +157,57 @@ final class FrameRenderer: @unchecked Sendable {
         Self.context.render(image.cropped(to: bounds), to: output, bounds: bounds, colorSpace: Self.rec709)
     }
 
+    // MARK: Outro bumper
+
+    /// One frame of the outro bumper: background, logo (zoomed) and fade, over black.
+    static func outroImage(_ b: OutroBumper, logo: CIImage, at t: Double, size: CGSize) -> CIImage {
+        let f = b.frame(at: t)
+        let bounds = CGRect(origin: .zero, size: size)
+        let c = b.background.rgb
+        let bgColor = CIColor(red: c.r, green: c.g, blue: c.b, alpha: 1,
+                              colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) ?? CIColor(red: c.r, green: c.g, blue: c.b)
+        var image = CIImage(color: bgColor).cropped(to: bounds)
+
+        let ext = logo.extent
+        let rect = OutroBumper.logoRect(imageSize: ext.size, in: size, logoSize: b.logoSize)
+        if rect.width > 0, ext.width > 0 {
+            let scale = rect.width / ext.width * f.scale
+            var l = logo.transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
+            if scale < 1, let lanczos = CIFilter(name: "CILanczosScaleTransform") {
+                lanczos.setValue(l, forKey: kCIInputImageKey)
+                lanczos.setValue(scale, forKey: kCIInputScaleKey)
+                lanczos.setValue(1.0, forKey: kCIInputAspectRatioKey)
+                l = lanczos.outputImage ?? l.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            } else {
+                l = l.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            }
+            let e = l.extent
+            l = l.transformed(by: CGAffineTransform(translationX: (size.width - e.width) / 2 - e.minX,
+                                                    y: (size.height - e.height) / 2 - e.minY))
+            image = l.composited(over: image)
+        }
+
+        if f.opacity < 0.999 {
+            let o = CGFloat(f.opacity)
+            image = image.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: o, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: o, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: o, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            ])
+        }
+        return image.cropped(to: bounds)
+    }
+
+    static func renderOutro(_ b: OutroBumper, logo: CIImage, at t: Double, into output: CVPixelBuffer) {
+        let size = CGSize(width: CVPixelBufferGetWidth(output), height: CVPixelBufferGetHeight(output))
+        CVBufferSetAttachment(output, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(output, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(output, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        context.render(outroImage(b, logo: logo, at: t, size: size), to: output,
+                       bounds: CGRect(origin: .zero, size: size), colorSpace: rec709)
+    }
+
     static func renderBlack(into output: CVPixelBuffer) {
         let bounds = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(output), height: CVPixelBufferGetHeight(output))
         context.render(CIImage(color: .black).cropped(to: bounds), to: output, bounds: bounds, colorSpace: rec709)

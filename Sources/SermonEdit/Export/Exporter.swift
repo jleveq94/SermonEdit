@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import VideoToolbox
 
 /// Everything an export needs, captured at the moment "Export" is pressed.
@@ -195,7 +196,16 @@ enum Exporter {
         let out = settings.output(for: (job.info.naturalSize, job.info.frameRate, job.info.minFrameDuration))
         let (comp, videoComposition) = try CompositionBuilder.exportComposition(for: job.info, timeMap: timeMap, renderer: job.renderer,
                                                                                 renderSize: out.size, frameDuration: out.frameDuration)
-        let totalSeconds = max(comp.duration.seconds, 0.001)
+        // Outro bumper: frames drawn after the last frame of the sermon.
+        var outroSource: OutroFrameSource?
+        if let b = job.project.outro {
+            guard b.imageExists, let logo = CIImage(contentsOf: b.imageURL) else {
+                throw exportError("The outro image for “\(b.name)” can’t be found. Choose it again in the Outro tab, or remove the outro.")
+            }
+            outroSource = try OutroFrameSource(bumper: b, logo: logo, size: out.size,
+                                               frameDuration: out.frameDuration, start: comp.duration)
+        }
+        let totalSeconds = max(comp.duration.seconds + (outroSource?.seconds ?? 0), 0.001)
 
         // Reader: graded frames
         let videoReader = try AVAssetReader(asset: comp)
@@ -253,11 +263,12 @@ enum Exporter {
         let videoQueue = DispatchQueue(label: "SermonEdit.export.video")
         let audioQueue = DispatchQueue(label: "SermonEdit.export.audio")
 
-        async let videoDone: Void = pump(videoIn, from: videoOut, queue: videoQueue, cancel: cancel) { t in
+        let videoSamples = SampleSequence(reader: videoOut, then: outroSource)
+        async let videoDone: Void = pump(videoIn, next: videoSamples.next, queue: videoQueue, cancel: cancel) { t in
             report("Rendering video", min(1, t / totalSeconds))
         }
         if let audioIn, let audioOut {
-            async let audioDone: Void = pump(audioIn, from: audioOut, queue: audioQueue, cancel: cancel) { _ in }
+            async let audioDone: Void = pump(audioIn, next: { audioOut.copyNextSampleBuffer() }, queue: audioQueue, cancel: cancel) { _ in }
             _ = await (videoDone, audioDone)
         } else {
             await videoDone
@@ -283,7 +294,7 @@ enum Exporter {
         }
     }
 
-    private static func pump(_ input: AVAssetWriterInput, from output: AVAssetReaderOutput, queue: DispatchQueue,
+    private static func pump(_ input: AVAssetWriterInput, next: @escaping () -> CMSampleBuffer?, queue: DispatchQueue,
                              cancel: CancelFlag, onTime: @escaping (Double) -> Void) async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             var finished = false
@@ -293,7 +304,7 @@ enum Exporter {
                     if cancel.isCancelled {
                         finished = true; input.markAsFinished(); cont.resume(); return
                     }
-                    guard let sample = output.copyNextSampleBuffer() else {
+                    guard let sample = next() else {
                         finished = true; input.markAsFinished(); cont.resume(); return
                     }
                     let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
@@ -394,5 +405,80 @@ enum Exporter {
 
     private static func exportError(_ msg: String) -> NSError {
         NSError(domain: "SermonEdit", code: 40, userInfo: [NSLocalizedDescriptionKey: msg])
+    }
+}
+
+
+/// Video samples for the writer: the graded sermon, then the outro bumper.
+/// Used only from the writer's video queue.
+private final class SampleSequence: @unchecked Sendable {
+    private let reader: AVAssetReaderOutput
+    private let outro: OutroFrameSource?
+    private var readerDone = false
+
+    init(reader: AVAssetReaderOutput, then outro: OutroFrameSource?) {
+        self.reader = reader
+        self.outro = outro
+    }
+
+    func next() -> CMSampleBuffer? {
+        if !readerDone {
+            if let s = reader.copyNextSampleBuffer() { return s }
+            readerDone = true
+        }
+        return outro?.next()
+    }
+}
+
+/// Draws the outro bumper frame by frame, timed to follow the sermon.
+final class OutroFrameSource: @unchecked Sendable {
+    let bumper: OutroBumper
+    let logo: CIImage
+    let frameDuration: CMTime
+    let start: CMTime
+    let count: Int
+    private var index = 0
+    private let pool: CVPixelBufferPool
+
+    var seconds: Double { Double(count) * frameDuration.seconds }
+
+    init(bumper: OutroBumper, logo: CIImage, size: CGSize, frameDuration: CMTime, start: CMTime) throws {
+        self.bumper = bumper
+        self.logo = logo
+        self.frameDuration = frameDuration
+        self.start = start
+        count = max(1, Int((bumper.duration / max(frameDuration.seconds, 0.001)).rounded()))
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+            kCVPixelBufferWidthKey as String: Int(size.width),
+            kCVPixelBufferHeightKey as String: Int(size.height),
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ]
+        var p: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &p)
+        guard let p else {
+            throw NSError(domain: "SermonEdit", code: 41, userInfo: [NSLocalizedDescriptionKey: "Could not prepare the outro frames."])
+        }
+        pool = p
+    }
+
+    func next() -> CMSampleBuffer? {
+        guard index < count else { return nil }
+        var pb: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+        guard let pb else { return nil }
+        FrameRenderer.renderOutro(bumper, logo: logo, at: Double(index) * frameDuration.seconds, into: pb)
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &format)
+        guard let format else { return nil }
+        var timing = CMSampleTimingInfo(duration: frameDuration,
+                                        presentationTimeStamp: start + CMTimeMultiply(frameDuration, multiplier: Int32(index)),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: format,
+                                                 sampleTiming: &timing, sampleBufferOut: &sample)
+        index += 1
+        return sample
     }
 }

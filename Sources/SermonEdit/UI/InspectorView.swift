@@ -4,13 +4,14 @@ import UniformTypeIdentifiers
 
 struct InspectorView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case picture = "Picture", audio = "Audio", titles = "Titles", looks = "Looks"
+        case picture = "Picture", audio = "Audio", titles = "Titles", outro = "Outro", looks = "Looks"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .picture: return "camera.aperture"
             case .audio: return "waveform"
             case .titles: return "textformat"
+            case .outro: return "play.rectangle.on.rectangle"
             case .looks: return "swatchpalette"
             }
         }
@@ -36,6 +37,7 @@ struct InspectorView: View {
                     case .picture: PictureInspector()
                     case .audio: AudioInspector()
                     case .titles: TitlesInspector()
+                    case .outro: OutroInspector()
                     case .looks: LooksInspector()
                     }
                 }

@@ -237,7 +237,7 @@ struct ExportSheet: View {
         guard let info = model.info else { return "" }
         let s = model.project.export
         let out = s.output(for: (info.naturalSize, info.frameRate, info.minFrameDuration))
-        let dur = model.outputDuration
+        let dur = model.outputDuration + model.outroDuration
         let scaled = out.size != info.naturalSize
         let size = "\(Int(out.size.width))×\(Int(out.size.height)), \(String(format: "%.0f", out.fps)) fps, \(EditMath.formatTime(dur)) long."
         if s.format == .prores {
@@ -247,6 +247,9 @@ struct ExportSheet: View {
         let bytes = Double(video + Exporter.audioBitrate(quality: s.quality)) / 8 * dur
         var text = size + " About \(Self.fileSize(bytes)) (\(String(format: "%.1f", Double(video) / 1_000_000)) Mbps)."
         if scaled { text += " Scaled down from \(Int(info.naturalSize.width))×\(Int(info.naturalSize.height)) with a sharp Lanczos filter." }
+        if let b = model.project.outro {
+            text += " Ends with the \(String(format: "%.0f", b.duration)) s outro “\(b.name)”."
+        }
         if s.quality == .small {
             text += " YouTube re-compresses every upload, so a smaller file looks the same there and uploads much faster."
         }

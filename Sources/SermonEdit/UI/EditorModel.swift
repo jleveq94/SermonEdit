@@ -20,6 +20,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var projectURL: URL?
     @Published private(set) var recentProjects: [URL] = []
     @Published var currentTime: Double = 0
+    /// Set while the playhead is in the outro bumper (seconds into it).
+    @Published private(set) var outroTime: Double?
     @Published private(set) var isPlaying = false
     @Published var compareOriginal = false { didSet { pushRenderState() } }
     @Published var skipRemovedParts = true
@@ -54,6 +56,8 @@ final class EditorModel: ObservableObject {
     private var suppressChangeHandling = false
     private var exportCancel: CancelFlag?
     private var lastDriftCheck = Date.distantPast
+    private var outroTimer: Timer?
+    private var outroClockStart = Date()
     private var audioTask: Task<Void, Never>?
     /// Last full-size source frame read for the scopes / wizard.
     var stillCache: (time: Double, image: CIImage)?
@@ -64,6 +68,11 @@ final class EditorModel: ObservableObject {
     var outputDuration: Double {
         EditMath.timeMap(duration: duration, trimStart: project.trimStart, trimEnd: project.trimEnd, cuts: project.cuts).outputDuration
     }
+    var outroDuration: Double { project.outro?.duration ?? 0 }
+    /// The timeline shows the recording, then the outro bumper after it.
+    var timelineDuration: Double { duration + outroDuration }
+    /// Where the playhead is on the timeline (in the outro: after the recording).
+    var playheadTime: Double { outroTime.map { duration + $0 } ?? currentTime }
 
     init() {
         player.isMuted = false
@@ -131,6 +140,8 @@ final class EditorModel: ObservableObject {
         thumbnails = []
         stillCache = nil
         pendingCutStart = nil
+        stopOutroClock()
+        outroTime = nil
 
         do {
             let info = try await SourceInfo.load(url: url)
@@ -173,6 +184,7 @@ final class EditorModel: ObservableObject {
             p.grade = preset.grade
             p.audio = preset.audio
         }
+        p.outro = OutroLibrary.shared.defaultBumper
         return p
     }
 
@@ -289,16 +301,20 @@ final class EditorModel: ObservableObject {
     }
 
     private func tick(_ t: Double) {
-        guard t.isFinite else { return }
+        guard t.isFinite, outroTime == nil else { return }
         currentTime = t
         guard isPlaying else { return }
         if skipRemovedParts,
            let target = EditMath.skipTarget(for: t, duration: duration, trimStart: project.trimStart, trimEnd: project.trimEnd, cuts: project.cuts) {
-            if target == .infinity { pause() } else { seek(to: target) }
+            if target == .infinity {
+                if project.outro != nil { startOutroPlayback(from: 0) } else { pause() }
+            } else {
+                seek(to: target)
+            }
             return
         }
         if player.rate == 0 && player.currentItem?.status == .readyToPlay && t >= duration - 0.05 {
-            pause()
+            if project.outro != nil && outroTime == nil { startOutroPlayback(from: 0) } else { pause() }
             return
         }
         if audioReady, Date().timeIntervalSince(lastDriftCheck) > 2 {
@@ -315,6 +331,15 @@ final class EditorModel: ObservableObject {
 
     func play() {
         guard hasVideo, !exportState.isRunning else { return }
+        if let o = outroTime, project.outro != nil {
+            if o < outroDuration - 0.05 {
+                isPlaying = true
+                startOutroPlayback(from: o)
+                return
+            }
+            outroTime = nil                      // finished: play from the start again
+            currentTime = project.trimStart
+        }
         if let target = EditMath.skipTarget(for: currentTime, duration: duration, trimStart: project.trimStart, trimEnd: project.trimEnd, cuts: project.cuts), skipRemovedParts {
             currentTime = target == .infinity ? project.trimStart : target
         }
@@ -341,12 +366,17 @@ final class EditorModel: ObservableObject {
 
     func pause() {
         isPlaying = false
+        stopOutroClock()
         player.pause()
         audio.stop()
         refreshFrame()
     }
 
     func seek(to t: Double, exact: Bool = true) {
+        if outroTime != nil {
+            stopOutroClock()
+            outroTime = nil
+        }
         let target = min(max(0, t), duration)
         currentTime = target
         let tol = exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
@@ -357,6 +387,83 @@ final class EditorModel: ObservableObject {
                 self.startSynced()
             }
         }
+    }
+
+    /// Moves the playhead from the timeline: past the end of the recording is the outro.
+    func scrub(to t: Double, exact: Bool) {
+        if project.outro != nil, t > duration {
+            if isPlaying { pause() }
+            player.pause()
+            audio.stop()
+            outroTime = min(t - duration, outroDuration)
+        } else {
+            seek(to: t, exact: exact)
+        }
+    }
+
+    // MARK: - Outro bumper
+
+    /// Plays the outro bumper (the preview draws it over the picture).
+    private func startOutroPlayback(from offset: Double) {
+        player.pause()
+        audio.stop()
+        stopOutroClock()
+        isPlaying = true
+        outroTime = offset
+        outroClockStart = Date().addingTimeInterval(-offset)
+        outroTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isPlaying else { return }
+                let t = Date().timeIntervalSince(self.outroClockStart)
+                if t >= self.outroDuration {
+                    self.outroTime = self.outroDuration
+                    self.pause()
+                } else {
+                    self.outroTime = t
+                }
+            }
+        }
+    }
+
+    private func stopOutroClock() {
+        outroTimer?.invalidate()
+        outroTimer = nil
+    }
+
+    /// Plays just the outro, from its start.
+    func previewOutro() {
+        guard project.outro != nil, hasVideo else { return }
+        startOutroPlayback(from: 0)
+    }
+
+    /// Adds a saved outro to the end of this sermon.
+    func useOutro(_ b: OutroBumper) {
+        guard hasVideo else { return }
+        project.outro = b
+    }
+
+    /// Saves an image as a new outro and adds it to the end of this sermon.
+    func addOutro(imageAt url: URL) {
+        do {
+            let b = try OutroLibrary.shared.add(imageAt: url)
+            useOutro(b)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    func removeOutro() {
+        if outroTime != nil { pause(); outroTime = nil }
+        project.outro = nil
+    }
+
+    /// Handles a drop on the timeline: a saved outro (by id) or an image file.
+    func handleOutroDrop(_ text: String) -> Bool {
+        let prefix = "sermonedit-outro:"
+        guard text.hasPrefix(prefix), let id = UUID(uuidString: String(text.dropFirst(prefix.count))),
+              let b = OutroLibrary.shared.item(id) else { return false }
+        useOutro(b)
+        return true
     }
 
     func step(seconds: Double) { seek(to: currentTime + seconds) }

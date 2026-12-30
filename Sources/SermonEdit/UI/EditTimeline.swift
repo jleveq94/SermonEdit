@@ -8,15 +8,16 @@ struct EditTimeline: View {
     @State var scrubbing = false
     /// Keeps a zoomed view still while dragging.
     @State var frozenStart: Double?
+    @State var dropTargeted = false
 
     private let rulerHeight: CGFloat = 20
     private let titleLaneHeight: CGFloat = 14
 
     private var zoom: Double { model.timelineZoom }
-    private var visibleSpan: Double { max(model.duration / zoom, 1) }
+    private var visibleSpan: Double { max(model.timelineDuration / zoom, 1) }
     private var visibleStart: Double {
         guard zoom > 1.001 else { return 0 }
-        return min(max(0, model.currentTime - visibleSpan / 2), max(0, model.duration - visibleSpan))
+        return min(max(0, model.playheadTime - visibleSpan / 2), max(0, model.timelineDuration - visibleSpan))
     }
 
     var body: some View {
@@ -63,7 +64,7 @@ struct EditTimeline: View {
 
                 // Playhead
                 Playhead(height: totalH)
-                    .offset(x: x(model.currentTime) - 6)
+                    .offset(x: x(model.playheadTime) - 6)
             }
             .frame(width: w, height: totalH, alignment: .topLeading)
             .clipped()
@@ -78,16 +79,19 @@ struct EditTimeline: View {
                             if model.isPlaying { model.pause() }
                         }
                         let t = start + Double(min(max(g.location.x, 0), w) / w) * span
-                        model.seek(to: t, exact: false)
+                        model.scrub(to: t, exact: false)
                     }
                     .onEnded { g in
                         let t = start + Double(min(max(g.location.x, 0), w) / w) * span
-                        model.seek(to: t, exact: true)
+                        model.scrub(to: t, exact: true)
                         scrubbing = false
                         frozenStart = nil
                         if wasPlayingBeforeScrub { model.play() }
                     }
             )
+            .onDrop(of: OutroDrop.types, isTargeted: $dropTargeted) { providers in
+                OutroDrop.handle(providers, model: model)
+            }
             .padding(.horizontal, 16)
             .padding(.top, 4)
         }
@@ -125,9 +129,9 @@ struct EditTimeline: View {
                 Rectangle().fill(Color.black.opacity(0.68))
                     .frame(width: max(0, min(inX, w)), height: h)
             }
-            if outX < w {
+            if outX < min(w, endX) {
                 Rectangle().fill(Color.black.opacity(0.68))
-                    .frame(width: max(0, w - max(outX, 0)), height: h)
+                    .frame(width: max(0, min(w, endX) - max(outX, 0)), height: h)
                     .offset(x: max(outX, 0))
             }
 
@@ -159,6 +163,50 @@ struct EditTimeline: View {
                     .overlay(Rectangle().stroke(Theme.accent, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                     .frame(width: max(b - a, 2), height: h)
                     .offset(x: a)
+            }
+
+            // Outro bumper, after the recording (it plays right after the End point)
+            if let b = model.project.outro {
+                let ox = endX, ow = max(x(model.duration + b.duration) - endX, 6)
+                if outX < ox - 14 {
+                    // The sermon jumps from its End point straight to the outro.
+                    Path { p in
+                        p.move(to: CGPoint(x: outX + 2, y: h / 2))
+                        p.addLine(to: CGPoint(x: ox - 3, y: h / 2))
+                    }
+                    .stroke(Theme.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                }
+                if ox < w {
+                    OutroPicture(bumper: b, time: b.duration * 0.6)
+                        .frame(width: ow, height: h)
+                        .overlay(alignment: .topLeading) {
+                            Text("OUTRO")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .tracking(0.6)
+                                .foregroundStyle(Theme.onAccent)
+                                .padding(.horizontal, 4).padding(.vertical, 1.5)
+                                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.accent))
+                                .padding(3)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.accent, lineWidth: dropTargeted ? 2.5 : 1.5))
+                        .offset(x: ox)
+                        .help("\(b.name) — \(String(format: "%.0f", b.duration)) s outro. Drop another logo or saved outro here to replace it.")
+                }
+            } else if dropTargeted {
+                // Where a dropped logo will go.
+                let slot = min(max(w * 0.14, 60), w)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4).fill(Theme.accent.opacity(0.18))
+                    RoundedRectangle(cornerRadius: 4).stroke(Theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                    VStack(spacing: 2) {
+                        Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 13, weight: .semibold))
+                        Text("Add Outro").font(.system(size: 9.5, weight: .bold))
+                    }
+                    .foregroundStyle(Theme.accent)
+                }
+                .frame(width: slot, height: h)
+                .offset(x: min(endX, w) - slot)
             }
 
             // Start / end brackets
