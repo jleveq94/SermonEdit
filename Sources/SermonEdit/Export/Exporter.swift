@@ -192,7 +192,9 @@ enum Exporter {
                                    cancel: CancelFlag, report: @escaping Report) async throws {
         try? FileManager.default.removeItem(at: url)
         let settings = job.project.export
-        let (comp, videoComposition) = try CompositionBuilder.exportComposition(for: job.info, timeMap: timeMap, renderer: job.renderer)
+        let out = settings.output(for: (job.info.naturalSize, job.info.frameRate, job.info.minFrameDuration))
+        let (comp, videoComposition) = try CompositionBuilder.exportComposition(for: job.info, timeMap: timeMap, renderer: job.renderer,
+                                                                                renderSize: out.size, frameDuration: out.frameDuration)
         let totalSeconds = max(comp.duration.seconds, 0.001)
 
         // Reader: graded frames
@@ -230,13 +232,14 @@ enum Exporter {
         writer.shouldOptimizeForNetworkUse = true
         let videoIn = AVAssetWriterInput(mediaType: .video,
                                          outputSettings: videoSettings(format: settings.format, quality: settings.quality,
-                                                                       size: job.info.naturalSize, fps: job.info.frameRate))
+                                                                       size: out.size, fps: out.fps))
         videoIn.expectsMediaDataInRealTime = false
         writer.add(videoIn)
 
         var audioIn: AVAssetWriterInput?
         if audioOut != nil {
-            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings(format: settings.format, sampleRate: sampleRate))
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings(format: settings.format, quality: settings.quality,
+                                                                                       sampleRate: sampleRate))
             a.expectsMediaDataInRealTime = false
             writer.add(a)
             audioIn = a
@@ -304,17 +307,27 @@ enum Exporter {
     }
 
     static func videoBitrate(format: ExportFormat, quality: ExportQuality, size: CGSize, fps: Double) -> Int {
-        // Bits per pixel per frame; generous so dark church footage doesn't block up.
+        // Bits per pixel per frame. High and Maximum are generous so dark church
+        // footage doesn't block up. Small suits a mostly still camera on a speaker:
+        // YouTube re-encodes every upload anyway, so it never needs more than this.
         let bpp: Double
         switch (format, quality) {
+        case (.h264, .small): bpp = 0.09
         case (.h264, .high): bpp = 0.26
         case (.h264, .maximum): bpp = 0.40
+        case (_, .small): bpp = 0.055
         case (_, .high): bpp = 0.18
         case (_, .maximum): bpp = 0.28
         }
+        let pixels = max(Double(size.width * size.height), 1)
+        // Smaller frames need a little more per pixel to look as clean (and big ones a little less).
+        let sizeFactor = quality == .small ? min(1.5, max(0.75, pow(1920.0 * 1080 / pixels, 0.25))) : 1
         let effectiveFPS = fps <= 30 ? max(fps, 24) : 30 + (fps - 30) * 0.5
-        return Int(Double(size.width * size.height) * effectiveFPS * bpp)
+        return Int(pixels * effectiveFPS * bpp * sizeFactor)
     }
+
+    /// AAC bitrate of the soundtrack in a video export.
+    static func audioBitrate(quality: ExportQuality) -> Int { quality == .small ? 160_000 : 320_000 }
 
     static func videoSettings(format: ExportFormat, quality: ExportQuality, size: CGSize, fps: Double) -> [String: Any] {
         let color: [String: Any] = [
@@ -354,7 +367,7 @@ enum Exporter {
         return s
     }
 
-    static func audioSettings(format: ExportFormat, sampleRate: Double) -> [String: Any] {
+    static func audioSettings(format: ExportFormat, quality: ExportQuality, sampleRate: Double) -> [String: Any] {
         var layout = AudioChannelLayout()
         layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo
         let layoutData = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
@@ -375,7 +388,7 @@ enum Exporter {
             AVSampleRateKey: sampleRate,
             AVNumberOfChannelsKey: 2,
             AVChannelLayoutKey: layoutData,
-            AVEncoderBitRateKey: 320_000,
+            AVEncoderBitRateKey: audioBitrate(quality: quality),
         ]
     }
 

@@ -46,9 +46,38 @@ struct ExportSheet: View {
                                     }
                                 }
                             }
+                            if let info = model.info {
+                                PickerRow(title: "Resolution", selection: e.resolution,
+                                          items: ExportResolution.choices(for: info.naturalSize),
+                                          tag: { $0 }, label: { $0.label(for: info.naturalSize) })
+                                if info.frameRate > 31 {
+                                    HStack {
+                                        Text("Frame Rate")
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.text.opacity(0.85))
+                                        Spacer()
+                                        Toggle(String(format: "Halve to %.0f fps (smaller file)", info.frameRate / 2), isOn: e.limitFrameRate)
+                                            .toggleStyle(.checkbox)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(Theme.text)
+                                    }
+                                }
+                            }
                             if s.format != .prores {
                                 PickerRow(title: "Quality", selection: e.quality, items: ExportQuality.allCases,
                                           tag: { $0 }, label: { $0.label })
+                            }
+                            if !isSmallForWeb {
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        useSmallForWeb()
+                                    } label: {
+                                        Label("Use Smallest Good-Quality Settings", systemImage: "arrow.down.right.and.arrow.up.left")
+                                    }
+                                    .buttonStyle(SecondaryButtonStyle())
+                                    .help("HEVC, 1080p (or the recording's size if smaller), Small file quality, and 30 fps at most: ideal for YouTube and church websites")
+                                }
                             }
                             PickerRow(title: "Loudness", selection: e.videoLoudness, items: LoudnessTarget.allCases,
                                       tag: { $0 }, label: { $0.label })
@@ -114,8 +143,14 @@ struct ExportSheet: View {
             .background(Theme.window.opacity(0.6))
             .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
         }
-        .frame(width: 600, height: 640)
+        .frame(width: 600, height: 700)
         .background(Theme.panel)
+        .onAppear {
+            // A size chosen for a bigger recording: fall back to the recording's own size.
+            if let info = model.info, !ExportResolution.choices(for: info.naturalSize).contains(model.project.export.resolution) {
+                model.project.export.resolution = .original
+            }
+        }
     }
 
     // MARK: Pieces
@@ -201,15 +236,46 @@ struct ExportSheet: View {
     private var summary: String {
         guard let info = model.info else { return "" }
         let s = model.project.export
-        let w = Int(info.naturalSize.width), h = Int(info.naturalSize.height)
+        let out = s.output(for: (info.naturalSize, info.frameRate, info.minFrameDuration))
         let dur = model.outputDuration
-        let base = "\(w)×\(h), \(String(format: "%.2f", info.frameRate)) fps, \(EditMath.formatTime(dur)) long."
+        let scaled = out.size != info.naturalSize
+        let size = "\(Int(out.size.width))×\(Int(out.size.height)), \(String(format: "%.0f", out.fps)) fps, \(EditMath.formatTime(dur)) long."
         if s.format == .prores {
-            return base + " ProRes is a near-lossless master for archiving — files are very large."
+            return size + " ProRes is a near-lossless master for archiving — files are very large."
         }
-        let bitrate = Exporter.videoBitrate(format: s.format, quality: s.quality, size: info.naturalSize, fps: info.frameRate)
-        let gb = (Double(bitrate) + 320_000) / 8 * dur / 1_000_000_000
-        return base + String(format: " About %.1f GB at %.0f Mbps. Same resolution as the original — nothing is scaled.", gb, Double(bitrate) / 1_000_000)
+        let video = Exporter.videoBitrate(format: s.format, quality: s.quality, size: out.size, fps: out.fps)
+        let bytes = Double(video + Exporter.audioBitrate(quality: s.quality)) / 8 * dur
+        var text = size + " About \(Self.fileSize(bytes)) (\(String(format: "%.1f", Double(video) / 1_000_000)) Mbps)."
+        if scaled { text += " Scaled down from \(Int(info.naturalSize.width))×\(Int(info.naturalSize.height)) with a sharp Lanczos filter." }
+        if s.quality == .small {
+            text += " YouTube re-compresses every upload, so a smaller file looks the same there and uploads much faster."
+        }
+        return text
+    }
+
+    static func fileSize(_ bytes: Double) -> String {
+        bytes >= 1_000_000_000 ? String(format: "%.1f GB", bytes / 1_000_000_000)
+                               : String(format: "%.0f MB", max(1, bytes / 1_000_000))
+    }
+
+    private var isSmallForWeb: Bool {
+        let s = model.project.export, w = ExportSettings.smallForWeb
+        let resOK: Bool = {
+            guard let info = model.info else { return s.resolution == w.resolution }
+            // When the recording is 1080p or smaller, "Same as recording" is just as small.
+            return w.resolution.outputSize(for: info.naturalSize) == s.resolution.outputSize(for: info.naturalSize)
+        }()
+        let fpsOK = s.limitFrameRate || (model.info?.frameRate ?? 30) <= 31
+        return s.format == w.format && s.quality == w.quality && resOK && fpsOK
+    }
+
+    private func useSmallForWeb() {
+        let w = ExportSettings.smallForWeb
+        model.project.export.format = w.format
+        model.project.export.quality = w.quality
+        model.project.export.resolution = model.info.map { ExportResolution.choices(for: $0.naturalSize).contains(w.resolution) } == false
+            ? .original : w.resolution
+        model.project.export.limitFrameRate = true
     }
 
     private func baseName() -> String {

@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 // MARK: - Editing
@@ -295,10 +296,72 @@ enum ExportFormat: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ExportQuality: String, Codable, CaseIterable, Identifiable {
+    case small
     case high
     case maximum
     var id: String { rawValue }
-    var label: String { self == .high ? "High" : "Maximum (bigger file)" }
+    var label: String {
+        switch self {
+        case .small: return "Small file — looks great on YouTube and the web"
+        case .high: return "High"
+        case .maximum: return "Maximum (bigger file)"
+        }
+    }
+}
+
+/// Output resolution. The picture is never scaled up.
+enum ExportResolution: String, Codable, CaseIterable, Identifiable {
+    case original
+    case uhd2160
+    case qhd1440
+    case hd1080
+    case hd720
+    case sd540
+
+    var id: String { rawValue }
+
+    /// Height of the output (for landscape video), nil = same as the recording.
+    var height: Int? {
+        switch self {
+        case .original: return nil
+        case .uhd2160: return 2160
+        case .qhd1440: return 1440
+        case .hd1080: return 1080
+        case .hd720: return 720
+        case .sd540: return 540
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .original: return "Same as recording"
+        case .uhd2160: return "4K"
+        case .qhd1440: return "1440p"
+        case .hd1080: return "1080p Full HD"
+        case .hd720: return "720p HD"
+        case .sd540: return "540p"
+        }
+    }
+
+    /// The frame size this gives for a recording (even numbers, never larger than the source).
+    func outputSize(for source: CGSize) -> CGSize {
+        let short = min(source.width, source.height)
+        guard let h = height, short > 0, CGFloat(h) < short else { return source }
+        let scale = CGFloat(h) / short
+        func even(_ v: CGFloat) -> CGFloat { max(2, (v * scale / 2).rounded() * 2) }
+        return CGSize(width: even(source.width), height: even(source.height))
+    }
+
+    /// Choices that make sense for this recording: the original plus every smaller size.
+    static func choices(for source: CGSize) -> [ExportResolution] {
+        let short = min(source.width, source.height)
+        return allCases.filter { r in r.height.map { CGFloat($0) < short } ?? true }
+    }
+
+    func label(for source: CGSize) -> String {
+        let o = outputSize(for: source)
+        return "\(name) (\(Int(o.width)) × \(Int(o.height)))"
+    }
 }
 
 enum LoudnessTarget: String, Codable, CaseIterable, Identifiable {
@@ -364,13 +427,54 @@ enum MP3Quality: String, Codable, CaseIterable, Identifiable {
 
 struct ExportSettings: Codable, Equatable {
     var format: ExportFormat = .hevc10
-    var quality: ExportQuality = .high
+    var quality: ExportQuality = .small
+    var resolution: ExportResolution = .hd1080
+    /// Recordings above 30 fps (50/60) are exported at half the frame rate.
+    var limitFrameRate = true
     var videoLoudness: LoudnessTarget = .web
     var exportVideo = true
     var exportAudioOnly = false
     var audioOnlyLoudness: LoudnessTarget = .podcast
     var audioOnlyFormat: AudioFileFormat = .mp3
     var mp3Quality: MP3Quality = .mono128
+
+    init() {}
+
+    /// Small, good-quality settings for YouTube and church websites.
+    static var smallForWeb: ExportSettings {
+        var e = ExportSettings()
+        e.format = .hevc10; e.quality = .small; e.resolution = .hd1080; e.limitFrameRate = true
+        return e
+    }
+
+    /// Tolerant decoding. Projects saved before these options existed keep
+    /// exporting exactly as before (full resolution and frame rate).
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func d<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        format = d(.format, format)
+        quality = d(.quality, ExportQuality.high)
+        resolution = d(.resolution, ExportResolution.original)
+        limitFrameRate = d(.limitFrameRate, false)
+        videoLoudness = d(.videoLoudness, videoLoudness)
+        exportVideo = d(.exportVideo, exportVideo)
+        exportAudioOnly = d(.exportAudioOnly, exportAudioOnly)
+        audioOnlyLoudness = d(.audioOnlyLoudness, audioOnlyLoudness)
+        audioOnlyFormat = d(.audioOnlyFormat, audioOnlyFormat)
+        mp3Quality = d(.mp3Quality, mp3Quality)
+    }
+
+    /// Output frame size, frame rate and frame duration for a recording.
+    func output(for info: (size: CGSize, fps: Double, frameDuration: CMTime)) -> (size: CGSize, fps: Double, frameDuration: CMTime) {
+        let size = resolution.outputSize(for: info.size)
+        if limitFrameRate && info.fps > 31 && info.frameDuration.isValid && info.frameDuration.seconds > 0 {
+            return (size, info.fps / 2, CMTimeMultiply(info.frameDuration, multiplier: 2))
+        }
+        return (size, info.fps, info.frameDuration)
+    }
 }
 
 // MARK: - Project

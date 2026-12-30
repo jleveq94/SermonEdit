@@ -127,10 +127,18 @@ final class FrameRenderer: @unchecked Sendable {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
 
         var image = CIImage(cvPixelBuffer: source)
-        // Fit the source into the output frame if their sizes differ (they normally match).
+        // Fit the source into the output frame if their sizes differ (a smaller
+        // export resolution). Lanczos keeps fine detail sharp without aliasing.
         if image.extent.size != bounds.size, image.extent.width > 0, image.extent.height > 0 {
             let s = min(bounds.width / image.extent.width, bounds.height / image.extent.height)
-            image = image.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            if s < 1, let lanczos = CIFilter(name: "CILanczosScaleTransform") {
+                lanczos.setValue(image, forKey: kCIInputImageKey)
+                lanczos.setValue(s, forKey: kCIInputScaleKey)
+                lanczos.setValue(1.0, forKey: kCIInputAspectRatioKey)
+                image = lanczos.outputImage ?? image.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            } else {
+                image = image.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            }
             image = image.transformed(by: CGAffineTransform(
                 translationX: (bounds.width - image.extent.width) / 2 - image.extent.minX,
                 y: (bounds.height - image.extent.height) / 2 - image.extent.minY))

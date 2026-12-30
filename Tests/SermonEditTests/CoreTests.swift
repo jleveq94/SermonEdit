@@ -467,3 +467,57 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(r.name, "SermonEdit 2.0")
     }
 }
+
+final class ExportSizeTests: XCTestCase {
+    let uhd = CGSize(width: 3840, height: 2160)
+    let hd = CGSize(width: 1920, height: 1080)
+
+    func testResolutionScalesDownButNeverUp() {
+        XCTAssertEqual(ExportResolution.hd1080.outputSize(for: uhd), hd)
+        XCTAssertEqual(ExportResolution.hd720.outputSize(for: hd), CGSize(width: 1280, height: 720))
+        XCTAssertEqual(ExportResolution.uhd2160.outputSize(for: hd), hd, "never upscales")
+        XCTAssertEqual(ExportResolution.original.outputSize(for: uhd), uhd)
+        // Odd aspect ratios still give even sizes (encoders need them).
+        let odd = ExportResolution.hd720.outputSize(for: CGSize(width: 1440, height: 1080))
+        XCTAssertEqual(odd.height, 720)
+        XCTAssertEqual(Int(odd.width) % 2, 0)
+    }
+
+    func testChoicesOnlyOfferSmallerSizes() {
+        XCTAssertEqual(ExportResolution.choices(for: hd), [.original, .hd720, .sd540])
+        XCTAssertTrue(ExportResolution.choices(for: uhd).contains(.hd1080))
+        XCTAssertFalse(ExportResolution.choices(for: uhd).contains(.uhd2160))
+    }
+
+    func testSmallFileIsMuchSmallerThanHigh() {
+        let small = Exporter.videoBitrate(format: .hevc10, quality: .small, size: hd, fps: 30)
+        let high = Exporter.videoBitrate(format: .hevc10, quality: .high, size: hd, fps: 30)
+        XCTAssertLessThan(Double(small), Double(high) * 0.4)
+        XCTAssertGreaterThan(small, 2_500_000, "still enough for clean 1080p")
+        let small720 = Exporter.videoBitrate(format: .hevc10, quality: .small, size: CGSize(width: 1280, height: 720), fps: 30)
+        XCTAssertLessThan(small720, small)
+    }
+
+    func testFrameRateIsHalvedOnlyWhenAsked() {
+        var e = ExportSettings()
+        e.limitFrameRate = true
+        let sixty = CMTime(value: 1001, timescale: 60000)
+        let out = e.output(for: (uhd, 59.94, sixty))
+        XCTAssertEqual(out.fps, 29.97, accuracy: 0.01)
+        XCTAssertEqual(out.frameDuration.seconds, 2002.0 / 60000, accuracy: 1e-9)
+        XCTAssertEqual(e.output(for: (hd, 29.97, CMTime(value: 1001, timescale: 30000))).fps, 29.97, accuracy: 0.01)
+        e.limitFrameRate = false
+        XCTAssertEqual(e.output(for: (uhd, 59.94, sixty)).fps, 59.94, accuracy: 0.01)
+    }
+
+    func testOldProjectsKeepExportingAtFullSize() throws {
+        let json = #"{"format":"hevc10","quality":"high","videoLoudness":"web","exportVideo":true,"exportAudioOnly":false,"audioOnlyLoudness":"podcast","audioOnlyFormat":"mp3","mp3Quality":"mono128"}"#
+        let e = try JSONDecoder().decode(ExportSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(e.resolution, .original)
+        XCTAssertFalse(e.limitFrameRate)
+        XCTAssertEqual(e.quality, .high)
+        // New projects start small for the web.
+        XCTAssertEqual(ExportSettings().quality, .small)
+        XCTAssertEqual(ExportSettings().resolution, .hd1080)
+    }
+}

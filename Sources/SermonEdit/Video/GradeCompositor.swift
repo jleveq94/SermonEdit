@@ -132,7 +132,10 @@ enum CompositionBuilder {
 
     /// Composition containing only the kept parts of the video, plus a
     /// video composition that grades it with a frozen renderer.
-    static func exportComposition(for info: SourceInfo, timeMap: TimeMap, renderer: FrameRenderer) throws -> (AVMutableComposition, AVVideoComposition) {
+    /// `renderSize` and `frameDuration` set the output resolution and frame rate
+    /// (the renderer scales each frame down with a Lanczos filter).
+    static func exportComposition(for info: SourceInfo, timeMap: TimeMap, renderer: FrameRenderer,
+                                  renderSize: CGSize? = nil, frameDuration: CMTime? = nil) throws -> (AVMutableComposition, AVVideoComposition) {
         guard let srcTrack = info.videoTrack else {
             throw NSError(domain: "SermonEdit", code: 2, userInfo: [NSLocalizedDescriptionKey: "This file has no video track."])
         }
@@ -153,8 +156,8 @@ enum CompositionBuilder {
 
         let vc = AVMutableVideoComposition()
         vc.customVideoCompositorClass = GradeCompositor.self
-        vc.frameDuration = info.minFrameDuration
-        vc.renderSize = info.naturalSize
+        vc.frameDuration = frameDuration ?? info.minFrameDuration
+        vc.renderSize = renderSize ?? info.naturalSize
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
