@@ -32,8 +32,15 @@ struct ExportSheet: View {
             .padding(.vertical, 16)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 1) }
 
+            if state.isRunning {
+                ExportProgressView(state: state)
+                    .padding(20)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    statusArea(state)
+
                     // Video
                     Card {
                         cardHeader("Video", icon: "film", isOn: e.exportVideo)
@@ -107,10 +114,10 @@ struct ExportSheet: View {
                         }
                     }
 
-                    statusArea(state)
                 }
                 .padding(20)
             }
+            }   // not exporting
 
             // Footer
             HStack(spacing: 10) {
@@ -404,5 +411,153 @@ private extension AudioFileFormat {
         case .m4a: return "music.note"
         case .wav: return "waveform.badge.magnifyingglass"
         }
+    }
+}
+
+
+// MARK: - Live progress
+
+/// What an export is doing right now: the frame being rendered, overall
+/// progress, each step, and how long is left.
+struct ExportProgressView: View {
+    let state: ExportState
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = context.date
+            VStack(alignment: .leading, spacing: 16) {
+                livePicture
+
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("\(Int(state.overall * 100))%")
+                        .font(Brand.serif(40))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(state.currentTitle + "…")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(timing(now))
+                            .font(.system(size: 11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textDim)
+                    }
+                    Spacer()
+                }
+
+                ProgressTrack(value: state.overall, height: 8)
+
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(Array(state.steps.enumerated()), id: \.element.id) { i, step in
+                        stepRow(step, index: i)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.well))
+
+                HelpText("You can switch to other apps while it exports. The Dock icon shows the progress, and SermonEdit lets you know when it’s done.")
+            }
+        }
+    }
+
+    private var livePicture: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.black
+            if let frame = state.preview {
+                Image(decorative: frame, scale: 1)
+                    .resizable()
+                    .interpolation(.medium)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+                Text("\(EditMath.formatTime(state.previewTime)) / \(EditMath.formatTime(state.videoSeconds))")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+                    .padding(10)
+            } else {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.regular)
+                    Text(state.steps.contains(where: \.isVideo) ? "The picture appears here once the video starts rendering"
+                                                                : "Exporting the audio")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textDim)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.hairline, lineWidth: 1))
+        .animation(.easeOut(duration: 0.3), value: state.previewTime)
+    }
+
+    @ViewBuilder
+    private func stepRow(_ step: ExportStep, index i: Int) -> some View {
+        let done = i < state.currentStep
+        let current = i == state.currentStep
+        HStack(spacing: 10) {
+            ZStack {
+                if done {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.trim)
+                } else if current {
+                    Circle().stroke(Theme.hairlineStrong, lineWidth: 2)
+                    Circle()
+                        .trim(from: 0, to: max(0.03, state.progress))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                } else {
+                    Circle().stroke(Theme.hairlineStrong, lineWidth: 1.5)
+                }
+            }
+            .font(.system(size: 14))
+            .frame(width: 15, height: 15)
+            Text(step.title)
+                .font(.system(size: 12, weight: current ? .semibold : .regular))
+                .foregroundStyle(done ? Theme.textDim : (current ? Theme.text : Theme.textFaint))
+            Spacer()
+            if current {
+                Text("\(Int(state.progress * 100))%")
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.accent)
+            } else if done {
+                Text("Done").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            }
+        }
+    }
+
+    private func timing(_ now: Date) -> String {
+        var parts = ["Elapsed \(EditMath.formatTime(state.elapsed(at: now)))"]
+        if let left = state.remaining(at: now) {
+            parts.append(left < 60 ? "less than a minute left" : "about \(Int((left / 60).rounded(.up))) min left")
+        } else {
+            parts.append("estimating time left")
+        }
+        if let speed = state.renderSpeed(at: now) {
+            parts.append(String(format: "%.1f× real time", speed))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Thin rounded progress bar in the brand gold.
+struct ProgressTrack: View {
+    let value: Double
+    var height: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.well)
+                Capsule()
+                    .fill(LinearGradient(colors: [Theme.accentDeep, Theme.accent], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(height, geo.size.width * min(max(value, 0), 1)))
+            }
+        }
+        .frame(height: height)
+        .animation(.linear(duration: 0.25), value: value)
     }
 }

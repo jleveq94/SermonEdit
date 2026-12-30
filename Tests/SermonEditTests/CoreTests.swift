@@ -571,3 +571,52 @@ final class OutroTests: XCTestCase {
         XCTAssertNil(old.outro)
     }
 }
+
+final class ExportProgressTests: XCTestCase {
+    private func state() -> ExportState {
+        var s = ExportState(isRunning: true, phase: "Starting", progress: 0)
+        s.steps = [
+            ExportStep(title: "Processing the audio", phases: ["Processing audio"], weight: 0.12),
+            ExportStep(title: "Setting the loudness", phases: ["Setting loudness"], weight: 0.04),
+            ExportStep(title: "Rendering the video", phases: ["Rendering video", "Finishing"], weight: 0.8, isVideo: true),
+            ExportStep(title: "Saving the MP3", phases: ["Saving MP3"], weight: 0.04),
+        ]
+        return s
+    }
+
+    func testOverallProgressNeverJumpsBack() {
+        var s = state()
+        var last = 0.0
+        let reports: [(String, Double)] = [
+            ("Processing audio", 0.5), ("Processing audio", 1), ("Setting loudness", 0.3),
+            ("Setting loudness", 1), ("Rendering video", 0), ("Rendering video", 0.5),
+            ("Rendering video", 1), ("Finishing", 1), ("Saving MP3", 0), ("Saving MP3", 1),
+        ]
+        for (phase, p) in reports {
+            s.update(phase: phase, progress: p)
+            XCTAssertGreaterThanOrEqual(s.overall, last - 1e-9, "\(phase) \(p)")
+            last = s.overall
+        }
+        XCTAssertEqual(s.overall, 1, accuracy: 1e-9)
+        XCTAssertEqual(s.currentTitle, "Saving the MP3")
+    }
+
+    func testSkippedStepCountsAsDone() {
+        var s = state()
+        s.update(phase: "Processing audio", progress: 1)
+        // Loudness needed no change, so the exporter goes straight to the video.
+        s.update(phase: "Rendering video", progress: 0.5)
+        XCTAssertEqual(s.currentStep, 2)
+        XCTAssertEqual(s.overall, 0.16 + 0.4, accuracy: 1e-9)
+    }
+
+    func testTimeLeftEstimate() {
+        var s = state()
+        let start = Date(timeIntervalSince1970: 0)
+        s.startedAt = start
+        s.update(phase: "Rendering video", progress: 0.5)
+        XCTAssertNil(s.remaining(at: start.addingTimeInterval(2)), "too early to tell")
+        let left = s.remaining(at: start.addingTimeInterval(56)) ?? -1
+        XCTAssertEqual(left, 56 * (1 - s.overall) / s.overall, accuracy: 1e-6)
+    }
+}

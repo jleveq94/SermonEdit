@@ -157,6 +157,16 @@ final class FrameRenderer: @unchecked Sendable {
         Self.context.render(image.cropped(to: bounds), to: output, bounds: bounds, colorSpace: Self.rec709)
     }
 
+    /// A small sRGB picture of a rendered frame, for the export's live preview.
+    static func thumbnail(of buffer: CVPixelBuffer, width: CGFloat) -> CGImage? {
+        let image = CIImage(cvPixelBuffer: buffer)
+        guard image.extent.width > 0 else { return nil }
+        let s = min(1, width / image.extent.width)
+        let small = image.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        return context.createCGImage(small, from: small.extent.integral, format: .RGBA8,
+                                     colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    }
+
     // MARK: Outro bumper
 
     /// One frame of the outro bumper: background, logo (zoomed) and fade, over black.

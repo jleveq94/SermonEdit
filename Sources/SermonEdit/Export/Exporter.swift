@@ -16,8 +16,11 @@ struct ExportJob {
 
 enum Exporter {
     typealias Report = (_ phase: String, _ progress: Double) -> Void
+    /// A small picture of the frame just rendered, and its time in the export (about once a second).
+    typealias Preview = (_ frame: CGImage, _ time: Double) -> Void
 
-    static func run(_ job: ExportJob, cancel: CancelFlag, report: @escaping Report) async throws {
+    static func run(_ job: ExportJob, cancel: CancelFlag, report: @escaping Report,
+                    preview: @escaping Preview = { _, _ in }) async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("SermonEdit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -50,7 +53,8 @@ enum Exporter {
 
         // 2. Video
         if let videoURL = job.videoURL {
-            try await writeVideo(job: job, timeMap: timeMap, audio: processedForVideo, to: videoURL, cancel: cancel, report: report)
+            try await writeVideo(job: job, timeMap: timeMap, audio: processedForVideo, to: videoURL, cancel: cancel,
+                                 report: report, preview: preview)
         }
 
         // 3. Audio only (podcast)
@@ -190,7 +194,7 @@ enum Exporter {
     // MARK: Video
 
     private static func writeVideo(job: ExportJob, timeMap: TimeMap, audio: URL?, to url: URL,
-                                   cancel: CancelFlag, report: @escaping Report) async throws {
+                                   cancel: CancelFlag, report: @escaping Report, preview: @escaping Preview) async throws {
         try? FileManager.default.removeItem(at: url)
         let settings = job.project.export
         let out = settings.output(for: (job.info.naturalSize, job.info.frameRate, job.info.minFrameDuration))
@@ -264,11 +268,15 @@ enum Exporter {
         let audioQueue = DispatchQueue(label: "SermonEdit.export.audio")
 
         let videoSamples = SampleSequence(reader: videoOut, then: outroSource)
-        async let videoDone: Void = pump(videoIn, next: videoSamples.next, queue: videoQueue, cancel: cancel) { t in
+        let throttle = PreviewThrottle()
+        async let videoDone: Void = pump(videoIn, next: videoSamples.next, queue: videoQueue, cancel: cancel) { t, sample in
             report("Rendering video", min(1, t / totalSeconds))
+            if throttle.due(), let pb = CMSampleBufferGetImageBuffer(sample), let img = FrameRenderer.thumbnail(of: pb, width: 640) {
+                preview(img, t)
+            }
         }
         if let audioIn, let audioOut {
-            async let audioDone: Void = pump(audioIn, next: { audioOut.copyNextSampleBuffer() }, queue: audioQueue, cancel: cancel) { _ in }
+            async let audioDone: Void = pump(audioIn, next: { audioOut.copyNextSampleBuffer() }, queue: audioQueue, cancel: cancel) { _, _ in }
             _ = await (videoDone, audioDone)
         } else {
             await videoDone
@@ -295,7 +303,7 @@ enum Exporter {
     }
 
     private static func pump(_ input: AVAssetWriterInput, next: @escaping () -> CMSampleBuffer?, queue: DispatchQueue,
-                             cancel: CancelFlag, onTime: @escaping (Double) -> Void) async {
+                             cancel: CancelFlag, onTime: @escaping (Double, CMSampleBuffer) -> Void) async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             var finished = false
             input.requestMediaDataWhenReady(on: queue) {
@@ -311,7 +319,7 @@ enum Exporter {
                     if !input.append(sample) {
                         finished = true; input.markAsFinished(); cont.resume(); return
                     }
-                    if t.isFinite { onTime(t) }
+                    if t.isFinite { onTime(t, sample) }
                 }
             }
         }
@@ -480,5 +488,16 @@ final class OutroFrameSource: @unchecked Sendable {
                                                  sampleTiming: &timing, sampleBufferOut: &sample)
         index += 1
         return sample
+    }
+}
+
+/// Lets a live preview frame through about once a second.
+private final class PreviewThrottle: @unchecked Sendable {
+    private var last = Date.distantPast
+    func due() -> Bool {
+        let now = Date()
+        guard now.timeIntervalSince(last) >= 1 else { return false }
+        last = now
+        return true
     }
 }

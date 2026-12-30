@@ -43,6 +43,7 @@ It is built for an **Apple Silicon Mac (M1 or newer) on macOS 14 Sonoma or later
 **Export**
 - **Resolution:** same as the recording, or scaled down to 1440p, 1080p, 720p or 540p (a sharp Lanczos filter, and never scaled up). Titles scale with it.
 - **Small file quality** for YouTube and the web: about 3.4 Mbps for 1080p at 30 fps (about 1.6 GB an hour, a third of High). YouTube re-compresses every upload, so it looks the same there and uploads much faster. 50/60 fps recordings can be halved to 25/30 fps.
+- **Live progress:** while it exports, the Export window shows the frame being rendered, overall progress, each step (audio, loudness, video, MP3) with a tick when done, the time elapsed and left, and the render speed. The Dock icon shows the percentage, so you can work in other apps.
 - **Use Smallest Good-Quality Settings** sets all of that in one click: HEVC, 1080p, Small file, 30 fps at most. New projects start with it; projects saved before keep their own settings.
 - **YouTube / Web:** HEVC 10-bit `.mp4` (recommended)
 - **Most compatible:** H.264 `.mp4`

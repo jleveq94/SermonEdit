@@ -6,9 +6,75 @@ import Combine
 struct ExportState {
     var isRunning = false
     var phase = ""
+    /// Progress of the current step, 0...1.
     var progress = 0.0
     var message: String?
     var finishedFiles: [URL] = []
+
+    // Live status
+    var steps: [ExportStep] = []
+    var currentStep = 0
+    var startedAt: Date?
+    var stepStartedAt: Date?
+    var finishedAt: Date?
+    /// The frame most recently rendered, and where it is in the video.
+    var preview: CGImage?
+    var previewTime: Double = 0
+    /// Length of the video being rendered.
+    var videoSeconds: Double = 0
+
+    /// Progress of the whole export, 0...1 (doesn't jump back between steps).
+    var overall: Double {
+        let total = steps.reduce(0) { $0 + $1.weight }
+        guard total > 0 else { return progress }
+        let done = steps.prefix(currentStep).reduce(0) { $0 + $1.weight }
+        let now = currentStep < steps.count ? steps[currentStep].weight * min(max(progress, 0), 1) : 0
+        return min(1, (done + now) / total)
+    }
+
+    var currentTitle: String {
+        currentStep < steps.count ? steps[currentStep].title : phase
+    }
+
+    func elapsed(at now: Date = Date()) -> Double {
+        guard let startedAt else { return 0 }
+        return (finishedAt ?? now).timeIntervalSince(startedAt)
+    }
+
+    /// Estimated seconds left, once there's enough to go on.
+    func remaining(at now: Date = Date()) -> Double? {
+        let p = overall, e = elapsed(at: now)
+        guard p > 0.02, e > 5 else { return nil }
+        return e * (1 - p) / p
+    }
+
+    /// How many seconds of video are rendered per second (while rendering).
+    func renderSpeed(at now: Date = Date()) -> Double? {
+        guard currentStep < steps.count, steps[currentStep].isVideo, let s = stepStartedAt, videoSeconds > 0 else { return nil }
+        let e = now.timeIntervalSince(s)
+        guard e > 3, progress > 0.005 else { return nil }
+        return progress * videoSeconds / e
+    }
+
+    /// Moves to the step a progress report belongs to.
+    mutating func update(phase: String, progress: Double) {
+        if let i = steps.firstIndex(where: { $0.phases.contains(phase) }), i >= currentStep {
+            if i != currentStep { stepStartedAt = Date() }
+            currentStep = i
+        }
+        self.phase = phase
+        self.progress = phase == "Finishing" ? 1 : progress
+    }
+}
+
+struct ExportStep: Identifiable {
+    let id = UUID()
+    var title: String
+    /// Progress reports from the exporter that belong to this step.
+    var phases: [String]
+    /// Share of the total time it usually takes.
+    var weight: Double
+    var isVideo = false
 }
 
 @MainActor
@@ -690,7 +756,25 @@ final class EditorModel: ObservableObject {
         let sampleRate = audio.sampleRate
         let cancel = CancelFlag()
         exportCancel = cancel
-        exportState = ExportState(isRunning: true, phase: "Starting", progress: 0)
+        var steps: [ExportStep] = []
+        if extracted != nil {
+            steps.append(ExportStep(title: "Processing the audio", phases: ["Processing audio"], weight: 0.12))
+            steps.append(ExportStep(title: "Setting the loudness", phases: ["Setting loudness"], weight: 0.04))
+        }
+        if videoURL != nil {
+            steps.append(ExportStep(title: "Rendering the video", phases: ["Rendering video", "Finishing"], weight: 0.8, isVideo: true))
+        }
+        if let a = audioOnlyURL {
+            steps.append(ExportStep(title: a.pathExtension.lowercased() == "mp3" ? "Saving the MP3" : "Saving the audio file",
+                                    phases: ["Saving MP3", "Saving audio file"], weight: 0.04))
+        }
+        var start = ExportState(isRunning: true, phase: "Starting", progress: 0)
+        start.steps = steps
+        start.startedAt = Date()
+        start.stepStartedAt = Date()
+        start.videoSeconds = outputDuration + (videoURL != nil ? outroDuration : 0)
+        exportState = start
+        updateDockProgress()
 
         Task {
             do {
@@ -705,25 +789,49 @@ final class EditorModel: ObservableObject {
                     Task { @MainActor [weak self] in
                         guard let self, self.exportState.isRunning else { return }
                         if self.exportState.phase != phase || abs(self.exportState.progress - progress) > 0.002 || progress >= 1 {
-                            self.exportState.phase = phase
-                            self.exportState.progress = progress
+                            self.exportState.update(phase: phase, progress: progress)
+                            self.updateDockProgress()
                         }
                     }
                 }
+                let preview: Exporter.Preview = { frame, time in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.exportState.isRunning else { return }
+                        self.exportState.preview = frame
+                        self.exportState.previewTime = time
+                    }
+                }
                 try await Task.detached(priority: .userInitiated) {
-                    try await Exporter.run(job, cancel: cancel, report: report)
+                    try await Exporter.run(job, cancel: cancel, report: report, preview: preview)
                 }.value
-                exportState = ExportState(isRunning: false, phase: "Done", progress: 1,
-                                          message: "Export finished.", finishedFiles: [videoURL, audioOnlyURL].compactMap { $0 })
+                finishExport(message: "Export finished in \(EditMath.formatTime(exportState.elapsed())).",
+                             files: [videoURL, audioOnlyURL].compactMap { $0 })
             } catch is CancellationError {
-                exportState = ExportState(isRunning: false, phase: "", progress: 0, message: "Export cancelled.")
+                finishExport(message: "Export cancelled.", files: [])
             } catch {
-                exportState = ExportState(isRunning: false, phase: "", progress: 0, message: "Export failed: \(error.localizedDescription)")
+                finishExport(message: "Export failed: \(error.localizedDescription)", files: [])
             }
         }
     }
 
     func cancelExport() { exportCancel?.cancel() }
+
+    private func finishExport(message: String, files: [URL]) {
+        var done = exportState
+        done.isRunning = false
+        done.message = message
+        done.finishedFiles = files
+        done.finishedAt = Date()
+        if !files.isEmpty { done.currentStep = done.steps.count; done.progress = 1 }
+        exportState = done
+        updateDockProgress()
+        if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+    }
+
+    /// Shows the export's progress on the Dock icon, so it can be followed from other apps.
+    private func updateDockProgress() {
+        NSApp.dockTile.badgeLabel = exportState.isRunning ? "\(Int(exportState.overall * 100))%" : nil
+    }
 
     // MARK: - Presets ("looks")
 
